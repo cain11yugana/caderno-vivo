@@ -8,6 +8,7 @@ import {
   Dna,
   Globe,
   Search,
+  Share2,
   Star,
 } from 'lucide-react';
 import type { NotebookBundle } from '../utils/seedData';
@@ -20,6 +21,7 @@ interface TheaHomeDashboardProps {
   subjectLevels: SubjectLevelStat[];
   onOpenCreator: () => void;
   onSelectKit: (notebookId: string) => void;
+  onShareKit?: (notebookId: string) => void;
 }
 
 const CARD_THEMES = [
@@ -49,6 +51,7 @@ export function TheaHomeDashboard({
   subjectLevels,
   onOpenCreator,
   onSelectKit,
+  onShareKit,
 }: TheaHomeDashboardProps) {
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -189,53 +192,66 @@ export function TheaHomeDashboard({
                     const WatermarkIcon = getWatermarkIcon(group.subject, cardIdx);
 
                     return (
-                      <button
-                        key={bundle.notebook.id}
-                        type="button"
-                        onClick={() => onSelectKit(bundle.notebook.id)}
-                        className={`card-3d-interactive relative overflow-hidden text-left p-4 rounded-2xl border text-white min-h-[146px] flex flex-col justify-between ${themeClass}`}
-                      >
-                        <WatermarkIcon
-                          className="w-20 h-20 text-white/18 absolute -right-2 -bottom-2 pointer-events-none"
-                          aria-hidden="true"
-                        />
+                      <div key={bundle.notebook.id} className="relative group">
+                        <button
+                          type="button"
+                          onClick={() => onSelectKit(bundle.notebook.id)}
+                          className={`card-3d-interactive w-full relative overflow-hidden text-left p-4 rounded-2xl border text-white min-h-[146px] flex flex-col justify-between ${themeClass}`}
+                        >
+                          <WatermarkIcon
+                            className="w-20 h-20 text-white/18 absolute -right-2 -bottom-2 pointer-events-none"
+                            aria-hidden="true"
+                          />
 
-                        <div className="relative z-10 space-y-1 pr-4">
-                          <h3 className="text-sm font-bold leading-snug line-clamp-2 text-white">
-                            {bundle.notebook.title}
-                          </h3>
-                          <p className="text-[11px] text-white/90 tabular-nums">
-                            {bundle.sources.length} {bundle.sources.length === 1 ? 'material' : 'materiais'} ·{' '}
-                            {bundle.quizzes.reduce((sum, q) => sum + q.questions.length, 0)} questões
-                          </p>
-                        </div>
-
-                        <div className="relative z-10 pt-3 flex items-center justify-between gap-2">
-                          <div className="flex-1 h-2 bg-black/25 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-amber-300 rounded-full transition-all duration-500"
-                              style={{ width: `${Math.max(8, mastery.masteryPercent)}%` }}
-                            />
+                          <div className="relative z-10 space-y-1 pr-9">
+                            <h3 className="text-sm font-bold leading-snug line-clamp-2 text-white">
+                              {bundle.notebook.title}
+                            </h3>
+                            <p className="text-[11px] text-white/90 tabular-nums">
+                              {bundle.sources.length} {bundle.sources.length === 1 ? 'material' : 'materiais'} ·{' '}
+                              {bundle.quizzes.reduce((sum, q) => sum + q.questions.length, 0)} questões
+                            </p>
                           </div>
 
-                          <div
-                            className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-black/20"
-                            aria-label={`${starCount} de 3 estrelas de domínio`}
-                          >
-                            {[0, 1, 2].map((starIdx) => (
-                              <Star
-                                key={starIdx}
-                                className={`w-3 h-3 ${
-                                  starIdx < starCount
-                                    ? 'text-amber-300 fill-amber-300'
-                                    : 'text-white/50'
-                                }`}
-                                aria-hidden="true"
+                          <div className="relative z-10 pt-3 flex items-center justify-between gap-2">
+                            <div className="flex-1 h-2 bg-black/25 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-amber-300 rounded-full transition-all duration-500"
+                                style={{ width: `${Math.max(8, mastery.masteryPercent)}%` }}
                               />
-                            ))}
+                            </div>
+
+                            <div
+                              className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-black/20"
+                              aria-label={`${starCount} de 3 estrelas de domínio`}
+                            >
+                              {[0, 1, 2].map((starIdx) => (
+                                <Star
+                                  key={starIdx}
+                                  className={`w-3 h-3 ${
+                                    starIdx < starCount
+                                      ? 'text-amber-300 fill-amber-300'
+                                      : 'text-white/50'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                              ))}
+                            </div>
                           </div>
-                        </div>
-                      </button>
+                        </button>
+
+                        {onShareKit && (
+                          <button
+                            type="button"
+                            onClick={() => onShareKit(bundle.notebook.id)}
+                            aria-label={`Compartilhar ${bundle.notebook.title}`}
+                            title="Compartilhar kit"
+                            className="absolute top-3 right-3 z-20 p-1.5 rounded-lg bg-black/25 hover:bg-black/45 text-white transition-colors"
+                          >
+                            <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>

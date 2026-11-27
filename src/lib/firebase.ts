@@ -7,13 +7,24 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  enableNetwork,
+  getDocFromServer,
+  initializeFirestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 // Primary Firebase app bound to firebase-applet-config.json (provisioned Firestore + Cloud Sync Auth)
 const syncApp = initializeApp(firebaseConfig);
 export const syncAuth = getAuth(syncApp);
-export const db = getFirestore(syncApp, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  syncApp,
+  {
+    experimentalForceLongPolling: true,
+  },
+  firebaseConfig.firestoreDatabaseId
+);
 
 // Isolated secondary app instance for Google Calendar Workspace OAuth (prevents disconnecting syncAuth on Calendar logout)
 const calendarApp = initializeApp(firebaseConfig, 'calendar-oauth');
@@ -36,16 +47,45 @@ let cachedCalendarAccessToken: string | null = null;
 let isSigningInCalendar = false;
 
 export async function testFirestoreConnection(): Promise<void> {
-  try {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (typeof window !== 'undefined') {
+      window.addEventListener(
+        'online',
+        () => {
+          void testFirestoreConnection();
+        },
+        { once: true }
+      );
+    }
+    return;
+  }
+
+  const probe = async () => {
     await getDocFromServer(doc(db, 'test', 'connection'));
+  };
+
+  try {
+    await probe();
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Verifique a configuração do Firebase.');
+      try {
+        await enableNetwork(db);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await probe();
+      } catch (retryError) {
+        if (
+          retryError instanceof Error &&
+          retryError.message.includes('the client is offline') &&
+          (typeof navigator === 'undefined' || navigator.onLine !== false)
+        ) {
+          console.error('Verifique a configuração do Firebase.');
+        }
+      }
     }
   }
 }
 
-testFirestoreConnection();
+void testFirestoreConnection();
 
 export function subscribeSyncAuth(callback: (user: User | null) => void): () => void {
   return onAuthStateChanged(syncAuth, callback);

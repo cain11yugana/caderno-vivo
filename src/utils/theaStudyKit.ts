@@ -8,6 +8,7 @@ export interface TheaFileDraft {
   sourceType: SourceType;
   content: string;
   wordCount: number;
+  previewDataUrl?: string;
 }
 
 export interface TheaKitValidationInput {
@@ -35,21 +36,21 @@ export const THEA_SUMMARY_STYLES: Array<{
     label: 'Guia Completo Thea',
     subtitle: 'Visão geral + conceitos-chave + síntese ativa',
     promptDirective:
-      'Estruture o resumo como um Guia de Estudo Thea completo com seções: ## Visão Geral da Matéria, ### Conceitos Essenciais do PDF, ### Conexões & Pontos de Prova e ### Síntese Rápida.',
+      'Estruture o resumo como um Guia de Estudo Thea completo cobrindo TODOS os capítulos e seções do material, com ## Visão Geral da Matéria, seções numeradas ## 1., ## 2., subtópicos ###, conexões & pontos de prova, esquemas/imagens descritos e ## Resumo Final para Memorização.',
   },
   {
     id: 'focado_prova',
     label: 'Focado em Prova',
     subtitle: 'Alta incidência, pegadinhas e checklist de revisão',
     promptDirective:
-      'Estruture o resumo com foco máximo em avaliação: ## Tópicos de Maior Incidência, ### Pegadinhas Comuns & Distinções Críticas e ### Checklist de Domínio para Prova.',
+      'Estruture o resumo com foco máximo em avaliação cobrindo TODOS os capítulos e tópicos do material: ## Tópicos de Maior Incidência por Capítulo, ### Pegadinhas Comuns & Distinções Críticas, ### Fórmulas/Conceitos & Imagens Explicadas e ## Checklist de Domínio para Prova.',
   },
   {
     id: 'didatico_passos',
     label: 'Didático Passo a Passo',
     subtitle: 'Explicação progressiva, exemplos e fixação',
     promptDirective:
-      'Estruture o resumo em etapas didáticas progressivas: ## Ponto de Partida, ### Passo 1 ao Passo Final dos Mecanismos e ### Exemplos Práticos Comentados.',
+      'Estruture o resumo em etapas didáticas progressivas cobrindo TODOS os capítulos do material sem omissões: ## Ponto de Partida, seções ## 1., ## 2. com explicações passo a passo, ### Exemplos Práticos & Esquemas Comentados e ## Resumo Final para Memorização.',
   },
 ];
 
@@ -120,7 +121,7 @@ export function buildTheaSourceDocument(params: {
     }
   }
 
-  return sections.join('\n\n').slice(0, 120000);
+  return sections.join('\n\n');
 }
 
 export function getTheaSummaryPromptDirective(style: TheaSummaryStyle): string {

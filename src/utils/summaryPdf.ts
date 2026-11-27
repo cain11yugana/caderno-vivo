@@ -115,9 +115,15 @@ export function buildSummaryPdfBlocks(notebook: StudyNotebook): PdfContentBlock[
   return blocks;
 }
 
+export interface PdfAttachedImage {
+  title: string;
+  dataUrl: string;
+}
+
 export function generateSummaryPdfBlob(
   notebook: StudyNotebook,
-  sources: StudySource[]
+  sources: StudySource[],
+  sourceImages: PdfAttachedImage[] = []
 ): Blob {
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -235,6 +241,36 @@ export function generateSummaryPdfBlob(
         ensureSpace(lines.length * 14.5 + 6);
         doc.text(lines, marginX, y);
         y += lines.length * 14.5 + 6;
+      }
+    }
+  }
+
+  // Attached Study Images / Board Snapshots
+  const validImages = sourceImages.filter((img) => img.dataUrl.startsWith('data:image/'));
+  if (validImages.length > 0) {
+    ensureSpace(44);
+    y += 12;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13.5);
+    doc.setTextColor(19, 78, 74);
+    doc.text('Imagens e Esquemas do Material', marginX, y);
+    y += 14;
+
+    for (const item of validImages.slice(0, 12)) {
+      try {
+        const format = item.dataUrl.includes('image/png') ? 'PNG' : 'JPEG';
+        const imgHeight = 190;
+        const imgWidth = Math.min(maxWidth, 320);
+        ensureSpace(imgHeight + 36);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(71, 85, 105);
+        doc.text(sanitizeForPdfFont(item.title), marginX, y);
+        y += 10;
+        doc.addImage(item.dataUrl, format, marginX, y, imgWidth, imgHeight, undefined, 'FAST');
+        y += imgHeight + 18;
+      } catch {
+        // Ignore malformed image data URLs gracefully
       }
     }
   }

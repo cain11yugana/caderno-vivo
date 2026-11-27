@@ -1,9 +1,8 @@
 import JSZip from 'jszip';
 import type { SourceType } from '../types/study';
-import { BLUEPRINT_LIMITS } from '../types/study';
 
 export const SOURCE_FILE_ACCEPT =
-  '.pdf,.pptx,.txt,.md,.csv,.png,.jpg,.jpeg,.webp,.mp3,.wav,.m4a,.ogg,.webm';
+  '.pdf,.pptx,.txt,.md,.csv,.png,.jpg,.jpeg,.webp,.mp3,.wav,.m4a,.ogg,.webm,.mp4,.mov';
 
 export function countWords(text: string): number {
   const trimmed = text.trim();
@@ -12,7 +11,7 @@ export function countWords(text: string): number {
 }
 
 export function sanitizeSourceText(text: string): string {
-  return text.replace(/\r\n/g, '\n').trim().slice(0, BLUEPRINT_LIMITS.SOURCE_CONTENT_MAX);
+  return text.replace(/\r\n/g, '\n').trim();
 }
 
 /**
@@ -75,11 +74,23 @@ export function detectSourceTypeFromFilename(fileName: string): SourceType {
     lower.endsWith('.wav') ||
     lower.endsWith('.m4a') ||
     lower.endsWith('.ogg') ||
-    lower.endsWith('.webm')
+    lower.endsWith('.webm') ||
+    lower.endsWith('.mp4') ||
+    lower.endsWith('.mov')
   ) {
     return 'audio';
   }
   return 'text';
+}
+
+function isVideoFile(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  return (
+    file.type.startsWith('video/') ||
+    lower.endsWith('.mp4') ||
+    lower.endsWith('.mov') ||
+    lower.endsWith('.webm')
+  );
 }
 
 function inferMediaMimeType(file: File, sourceType: 'image' | 'audio'): string {
@@ -93,6 +104,8 @@ function inferMediaMimeType(file: File, sourceType: 'image' | 'audio'): string {
     if (lower.endsWith('.webp')) return 'image/webp';
     return 'image/jpeg';
   }
+  if (lower.endsWith('.mp4')) return 'video/mp4';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
   if (lower.endsWith('.wav')) return 'audio/wav';
   if (lower.endsWith('.m4a')) return 'audio/mp4';
   if (lower.endsWith('.ogg')) return 'audio/ogg';
@@ -111,33 +124,92 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
+async function buildCompressedImagePreview(file: File): Promise<string | undefined> {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return undefined;
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 1100;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(undefined);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      } catch {
+        resolve(undefined);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(undefined);
+    };
+    img.src = objectUrl;
+  });
+}
+
 export async function readSourceFileToContent(file: File): Promise<{
   title: string;
   sourceType: SourceType;
   content: string;
   wordCount: number;
+  previewDataUrl?: string;
 }> {
   const sourceType = detectSourceTypeFromFilename(file.name);
   let extractedText = '';
+  let previewDataUrl: string | undefined;
 
   if (sourceType === 'pdf') {
-    if (file.size > 15 * 1024 * 1024) {
-      throw new Error('O arquivo PDF excede o limite de 15 MB.');
+    if (file.size > 95 * 1024 * 1024) {
+      throw new Error('O arquivo PDF excede o limite de 95 MB.');
     }
-    const base64Data = await fileToBase64(file);
     const res = await fetch('/api/sources/extract-pdf', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileName: file.name, base64Data }),
+      headers: {
+        'Content-Type': 'application/pdf',
+        'X-File-Name': encodeURIComponent(file.name),
+      },
+      body: file,
     });
     const data = (await res.json()) as { text?: string; error?: string };
     if (!res.ok || !data.text) {
       throw new Error(data.error || 'Falha ao extrair texto do PDF.');
     }
     extractedText = sanitizeSourceText(data.text);
+  } else if (sourceType === 'audio' && isVideoFile(file)) {
+    if (file.size > 90 * 1024 * 1024) {
+      throw new Error('O arquivo de vídeo excede o limite de 90 MB.');
+    }
+    const res = await fetch('/api/sources/extract-lecture', {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'video/mp4',
+        'X-File-Name': encodeURIComponent(file.name),
+      },
+      body: file,
+    });
+    const data = (await res.json()) as { text?: string; error?: string };
+    if (!res.ok || !data.text) {
+      throw new Error(data.error || 'Não foi possível transcrever e analisar a aula em vídeo.');
+    }
+    extractedText = sanitizeSourceText(data.text);
   } else if (sourceType === 'image' || sourceType === 'audio') {
-    if (file.size > 15 * 1024 * 1024) {
-      throw new Error('O arquivo de mídia excede o limite de 15 MB.');
+    if (file.size > 35 * 1024 * 1024) {
+      throw new Error('O arquivo de mídia excede o limite de 35 MB.');
+    }
+    if (sourceType === 'image') {
+      previewDataUrl = await buildCompressedImagePreview(file);
     }
     const base64Data = await fileToBase64(file);
     const mimeType = inferMediaMimeType(file, sourceType);
@@ -178,5 +250,6 @@ export async function readSourceFileToContent(file: File): Promise<{
     sourceType,
     content: extractedText,
     wordCount: countWords(extractedText),
+    previewDataUrl,
   };
 }

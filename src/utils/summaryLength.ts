@@ -10,6 +10,22 @@ export interface SummaryFeasibilityResult {
   uncoveredKeywords: string[];
 }
 
+export function extractSummaryTopics(markdown: string): string[] {
+  const topics: string[] = [];
+  const seen = new Set<string>();
+  for (const rawLine of markdown.replace(/\r\n/g, '\n').split('\n')) {
+    const line = rawLine.trim();
+    if (line.startsWith('## ')) {
+      const title = line.slice(3).replace(/\*\*([^*]+)\*\*/g, '$1').trim();
+      if (title && !seen.has(title.toLowerCase())) {
+        seen.add(title.toLowerCase());
+        topics.push(title);
+      }
+    }
+  }
+  return topics;
+}
+
 function countWordsSimple(text: string): number {
   const trimmed = text.trim();
   if (!trimmed) return 0;
@@ -20,9 +36,11 @@ export function assessSummaryAdjustmentFeasibility(params: {
   currentMarkdown: string;
   sources: StudySource[];
   action: SummaryAdjustmentAction;
+  customInstruction?: string;
+  targetTopic?: string;
 }): SummaryFeasibilityResult {
   const currentWords = countWordsSimple(params.currentMarkdown);
-  if (currentWords < 12) {
+  if (currentWords < 10) {
     return {
       canProceed: false,
       insufficientInfo: true,
@@ -38,12 +56,12 @@ export function assessSummaryAdjustmentFeasibility(params: {
   );
 
   if (params.action === 'condense') {
-    if (currentWords <= 75) {
+    if (currentWords <= 35) {
       return {
         canProceed: false,
         insufficientInfo: true,
         reason:
-          'Este resumo já está no formato compacto essencial. Diminuir ainda mais removeria conceitos necessários para estudo.',
+          'Este resumo já está no formato ultra-compacto essencial. Reduzir mais removeria conceitos necessários para estudo.',
         uncoveredKeywords: [],
       };
     }
@@ -51,12 +69,12 @@ export function assessSummaryAdjustmentFeasibility(params: {
   }
 
   // Action === 'expand'
-  if (nonEmptySources.length === 0 || totalSourceWords < 45) {
+  if (nonEmptySources.length === 0 || totalSourceWords < 15) {
     return {
       canProceed: false,
       insufficientInfo: true,
       reason:
-        'Não há informações suficientes nos materiais conectados para aumentar o resumo com novos tópicos sem inventar conteúdo. Adicione um PDF, slide, foto ou áudio mais completo na aba Materiais.',
+        'Não há informações suficientes nos materiais conectados para aumentar o resumo com novos tópicos sem inventar conteúdo. Adicione um PDF, slide, foto ou áudio na aba Materiais.',
       uncoveredKeywords: [],
     };
   }
@@ -72,21 +90,9 @@ export function assessSummaryAdjustmentFeasibility(params: {
     }
   }
 
-  // If summary already covers almost everything and sources are short relative to current summary
-  const hasThinSourceRoom = totalSourceWords < Math.max(90, Math.round(currentWords * 0.72));
-  if (uncoveredKeywords.length < 4 && hasThinSourceRoom) {
-    return {
-      canProceed: false,
-      insufficientInfo: true,
-      reason:
-        'O resumo atual já cobre quase todo o conteúdo disponível nas fontes enviadas. Para acrescentar novos tópicos sem inventar fatos, adicione mais materiais na aba Materiais.',
-      uncoveredKeywords,
-    };
-  }
-
   return {
     canProceed: true,
     insufficientInfo: false,
-    uncoveredKeywords: uncoveredKeywords.slice(0, 20),
+    uncoveredKeywords: uncoveredKeywords.slice(0, 30),
   };
 }

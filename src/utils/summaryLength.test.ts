@@ -1,69 +1,62 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  assessSummaryAdjustmentFeasibility,
+  extractSummaryTopics,
+} from './summaryLength';
 import type { StudySource } from '../types/study';
-import { assessSummaryAdjustmentFeasibility } from './summaryLength';
+
+const baseSource: StudySource = {
+  id: 'src-1',
+  notebookId: 'nb-1',
+  title: 'Aula Psicobiologia.pdf',
+  sourceType: 'pdf',
+  content:
+    'O behaviorismo estuda o comportamento observável. Watson aplicou condicionamento clássico no experimento do Pequeno Albert. Pavlov estudou reflexos condicionados com campainha em cães. Skinner desenvolveu condicionamento operante com reforço positivo na Caixa de Skinner. A história da saúde mental inclui período pré-psiquiátrico, Grécia com quatro humores, Idade Média, Pinel com tratamento moral e Tuke em York.',
+  wordCount: 58,
+  createdAtIso: '2026-11-26T10:00:00.000Z',
+};
 
 test('bloqueia expansão quando não há fontes ou há texto insuficiente', () => {
-  const resEmpty = assessSummaryAdjustmentFeasibility({
-    currentMarkdown: '## Visão Geral\nResumo inicial com mais de quinze palavras para testar a lógica de validação.',
+  const res = assessSummaryAdjustmentFeasibility({
+    currentMarkdown: '## Visão Geral\n\nResumo curto sobre comportamento observável e reflexos.',
     sources: [],
     action: 'expand',
   });
-  assert.equal(resEmpty.canProceed, false);
-  assert.equal(resEmpty.insufficientInfo, true);
-  assert.ok(resEmpty.reason?.includes('Não há informações suficientes'));
-
-  const shortSource: StudySource = {
-    id: 's1',
-    notebookId: 'n1',
-    title: 'Nota.txt',
-    sourceType: 'text',
-    content: 'Mitocôndria produz ATP.',
-    wordCount: 3,
-    createdAtIso: '2026-01-01T00:00:00.000Z',
-  };
-  const resShort = assessSummaryAdjustmentFeasibility({
-    currentMarkdown: '## Visão Geral\nA mitocôndria produz ATP para a célula respirar e funcionar diariamente.',
-    sources: [shortSource],
-    action: 'expand',
-  });
-  assert.equal(resShort.canProceed, false);
-  assert.equal(resShort.insufficientInfo, true);
+  assert.equal(res.canProceed, false);
+  assert.equal(res.insufficientInfo, true);
 });
 
-test('permite expansão quando as fontes contêm tópicos ainda não detalhados no resumo', () => {
-  const richSource: StudySource = {
-    id: 's2',
-    notebookId: 'n1',
-    title: 'Apostila Bioquímica.pdf',
-    sourceType: 'pdf',
-    content:
-      'A glicólise ocorre no citosol e converte glicose em piruvato gerando saldo líquido de 2 ATP e 2 NADH. ' +
-      'Em seguida, o complexo piruvato desidrogenase converte piruvato em acetil-CoA dentro da matriz mitocondrial. ' +
-      'No ciclo de Krebs, o oxaloacetato condensa-se com acetil-CoA formando citrato pela citrato sintase. ' +
-      'As desidrogenases geram NADH e FADH2 que alimentam os complexos I, II, III e IV da cadeia transportadora de elétrons ' +
-      'bombeando prótons para o espaço intermembranas e acionando a ATP sintase por força próton-motriz.',
-    wordCount: 82,
-    createdAtIso: '2026-01-01T00:00:00.000Z',
-  };
-
+test('permite expansão gradual contínua quando existem fontes reais', () => {
   const res = assessSummaryAdjustmentFeasibility({
-    currentMarkdown:
-      '## Respiração Celular\nA glicólise gera piruvato e ATP no citosol antes da etapa mitocondrial.',
-    sources: [richSource],
+    currentMarkdown: '## 1. Behaviorismo\n\nO behaviorismo estuda o comportamento observável e aprendizagem.',
+    sources: [baseSource],
     action: 'expand',
+    customInstruction: 'Detalhar Pavlov, Skinner e Pinel',
+    targetTopic: '1. Behaviorismo',
   });
   assert.equal(res.canProceed, true);
   assert.equal(res.insufficientInfo, false);
-  assert.ok(res.uncoveredKeywords.length >= 4);
+  assert.ok(res.uncoveredKeywords.length > 0);
 });
 
-test('impede condensação quando o resumo já é compacto', () => {
+test('impede condensação apenas quando resumo já é ultra-compacto', () => {
   const res = assessSummaryAdjustmentFeasibility({
-    currentMarkdown: '## Resumo Curto\nApenas vinte palavras explicando o conceito básico da célula eucarionte com núcleo definido.',
-    sources: [],
+    currentMarkdown: '## Síntese\n\n- Behaviorismo estuda comportamento.\n- Pavlov e Skinner.',
+    sources: [baseSource],
     action: 'condense',
   });
   assert.equal(res.canProceed, false);
   assert.equal(res.insufficientInfo, true);
+});
+
+test('extractSummaryTopics extrai tópicos ## únicos removendo negrito markdown', () => {
+  const topics = extractSummaryTopics(
+    '## **1. Behaviorismo**\nTexto\n## 2. Condicionamento\n### Subtópico\n## 1. Behaviorismo\n## Resumo Final para Memorização'
+  );
+  assert.deepEqual(topics, [
+    '1. Behaviorismo',
+    '2. Condicionamento',
+    'Resumo Final para Memorização',
+  ]);
 });

@@ -52,9 +52,9 @@ service cloud.firestore {
         && isValidId(data.ownerId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
-        && data.summaryMarkdown is string && data.summaryMarkdown.size() <= 60000
-        && data.feynmanSummary is string && data.feynmanSummary.size() <= 12000
-        && data.keyTakeaways is list && data.keyTakeaways.size() <= 15
+        && data.summaryMarkdown is string && data.summaryMarkdown.size() <= 850000
+        && data.feynmanSummary is string && data.feynmanSummary.size() <= 32000
+        && data.keyTakeaways is list && data.keyTakeaways.size() <= 25
         && (data.keyTakeaways.size() == 0 || data.keyTakeaways[0] is string)
         && (!('notionExportedAt' in data) || (data.notionExportedAt is string && data.notionExportedAt.size() <= 64))
         && data.createdAt is timestamp
@@ -70,8 +70,8 @@ service cloud.firestore {
         && isValidId(data.notebookId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && data.sourceType in ['pdf', 'slides', 'text', 'markdown', 'image', 'audio']
-        && data.content is string && data.content.size() >= 1 && data.content.size() <= 180000
-        && data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 500000
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 850000
+        && data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 5000000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

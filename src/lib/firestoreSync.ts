@@ -37,6 +37,16 @@ export function safeId(raw: string): string {
   return cleaned || `id-${Date.now()}`;
 }
 
+function clampUtf8Bytes(value: string, maxBytes: number): string {
+  if (!value) return '';
+  if (value.length * 3 <= maxBytes) return value;
+  const encoder = new TextEncoder();
+  const encoded = encoder.encode(value);
+  if (encoded.byteLength <= maxBytes) return value;
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  return decoder.decode(encoded.subarray(0, maxBytes)).replace(/\uFFFD+$/, '');
+}
+
 export async function ensureUserProfile(uid: string, displayName: string): Promise<void> {
   const path = `users/${uid}`;
   try {
@@ -70,10 +80,10 @@ export async function seedCloudNotebooksIfEmpty(
 
       await setDoc(nbRef, {
         ownerId: uid,
-        title: bundle.notebook.title.slice(0, BLUEPRINT_LIMITS.TITLE_MAX),
-        subject: bundle.notebook.subject.slice(0, BLUEPRINT_LIMITS.SUBJECT_MAX),
-        summaryMarkdown: bundle.notebook.summaryMarkdown.slice(0, BLUEPRINT_LIMITS.SUMMARY_MAX),
-        feynmanSummary: bundle.notebook.feynmanSummary.slice(0, BLUEPRINT_LIMITS.FEYNMAN_MAX),
+        title: clampUtf8Bytes(bundle.notebook.title, BLUEPRINT_LIMITS.TITLE_MAX),
+        subject: clampUtf8Bytes(bundle.notebook.subject, BLUEPRINT_LIMITS.SUBJECT_MAX),
+        summaryMarkdown: clampUtf8Bytes(bundle.notebook.summaryMarkdown, BLUEPRINT_LIMITS.SUMMARY_MAX),
+        feynmanSummary: clampUtf8Bytes(bundle.notebook.feynmanSummary, BLUEPRINT_LIMITS.FEYNMAN_MAX),
         keyTakeaways: bundle.notebook.keyTakeaways.slice(0, BLUEPRINT_LIMITS.TAKEAWAYS_MAX),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -112,18 +122,18 @@ export async function saveNotebookToCloud(uid: string, notebook: StudyNotebook):
     if (!snap.exists()) {
       await setDoc(ref, {
         ownerId: uid,
-        title: notebook.title.trim().slice(0, BLUEPRINT_LIMITS.TITLE_MAX) || 'Novo Caderno',
-        subject: notebook.subject.trim().slice(0, BLUEPRINT_LIMITS.SUBJECT_MAX) || 'Geral',
-        summaryMarkdown: notebook.summaryMarkdown.slice(0, BLUEPRINT_LIMITS.SUMMARY_MAX),
-        feynmanSummary: notebook.feynmanSummary.slice(0, BLUEPRINT_LIMITS.FEYNMAN_MAX),
+        title: clampUtf8Bytes(notebook.title.trim(), BLUEPRINT_LIMITS.TITLE_MAX) || 'Novo Caderno',
+        subject: clampUtf8Bytes(notebook.subject.trim(), BLUEPRINT_LIMITS.SUBJECT_MAX) || 'Geral',
+        summaryMarkdown: clampUtf8Bytes(notebook.summaryMarkdown, BLUEPRINT_LIMITS.SUMMARY_MAX),
+        feynmanSummary: clampUtf8Bytes(notebook.feynmanSummary, BLUEPRINT_LIMITS.FEYNMAN_MAX),
         keyTakeaways: notebook.keyTakeaways.slice(0, BLUEPRINT_LIMITS.TAKEAWAYS_MAX).map(String),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
       await updateDoc(ref, {
-        summaryMarkdown: notebook.summaryMarkdown.slice(0, BLUEPRINT_LIMITS.SUMMARY_MAX),
-        feynmanSummary: notebook.feynmanSummary.slice(0, BLUEPRINT_LIMITS.FEYNMAN_MAX),
+        summaryMarkdown: clampUtf8Bytes(notebook.summaryMarkdown, BLUEPRINT_LIMITS.SUMMARY_MAX),
+        feynmanSummary: clampUtf8Bytes(notebook.feynmanSummary, BLUEPRINT_LIMITS.FEYNMAN_MAX),
         keyTakeaways: notebook.keyTakeaways.slice(0, BLUEPRINT_LIMITS.TAKEAWAYS_MAX).map(String),
         updatedAt: serverTimestamp(),
       });
@@ -145,13 +155,13 @@ export async function saveSourceToCloud(
     await setDoc(doc(db, 'users', uid, 'notebooks', nbId, 'sources', srcId), {
       ownerId: uid,
       notebookId: nbId,
-      title: source.title.trim().slice(0, BLUEPRINT_LIMITS.SOURCE_TITLE_MAX) || 'Fonte de Estudo',
+      title: clampUtf8Bytes(source.title.trim(), BLUEPRINT_LIMITS.SOURCE_TITLE_MAX) || 'Fonte de Estudo',
       sourceType: source.sourceType,
       content:
-        source.content.slice(0, BLUEPRINT_LIMITS.SOURCE_CONTENT_MAX) ||
+        clampUtf8Bytes(source.content, BLUEPRINT_LIMITS.SOURCE_CONTENT_MAX) ||
         source.title.trim() ||
         'Conteúdo de estudo',
-      wordCount: Math.max(0, Math.min(500000, Math.round(source.wordCount))),
+      wordCount: Math.max(0, Math.min(5000000, Math.round(source.wordCount))),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

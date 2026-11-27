@@ -20,6 +20,7 @@ import {
   type TheaSummaryStyle,
   validateTheaKitInput,
 } from '../utils/theaStudyKit';
+import { LectureRecorderButton } from './LectureRecorderButton';
 import { MicrophoneRecorderButton } from './MicrophoneRecorderButton';
 
 export interface CreateTheaStudyKitPayload {
@@ -105,6 +106,7 @@ export function TheaStudyKitCreator({
           sourceType: parsed.sourceType,
           content: parsed.content,
           wordCount: parsed.wordCount,
+          previewDataUrl: parsed.previewDataUrl,
         });
       }
       setFiles((prev) => [...prev, ...parsedDrafts]);
@@ -319,7 +321,7 @@ export function TheaStudyKitCreator({
                 : 'Arraste seu material aqui ou clique no botão abaixo'}
             </p>
             <p className="text-xs text-slate-600 mt-1">
-              Suporta PDF, PowerPoint (.pptx), Fotos/Lousa (.png, .jpg, .webp com OCR), Áudio (.mp3, .wav, .m4a com transcrição), Markdown e Texto (até 15 MB).
+              Suporta livros e apostilas em PDF (sem limite de páginas no resumo), PowerPoint (.pptx), Fotos/Lousa (.png, .jpg, .webp), Áudio e Vídeos de aula (.mp3, .wav, .mp4, .webm).
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -333,7 +335,7 @@ export function TheaStudyKitCreator({
                 ) : (
                   <FileText className="w-3.5 h-3.5 text-orange-600" aria-hidden="true" />
                 )}
-                {isReadingFiles ? 'Processando mídia...' : 'Escolher Arquivo / Foto / Áudio'}
+                {isReadingFiles ? 'Processando mídia...' : 'Escolher Arquivo / Livro / Foto'}
               </button>
 
               <MicrophoneRecorderButton
@@ -355,6 +357,36 @@ export function TheaStudyKitCreator({
                   ]);
                 }}
               />
+
+              <LectureRecorderButton
+                idleLabel="Gravar aula (Áudio + Câmera)"
+                disabled={isReadingFiles || isGenerating}
+                onError={(msg) => setErrorMsg(msg)}
+                onLectureCaptured={({ title: lectureTitle, text, wordCount, snapshots }) => {
+                  setErrorMsg(null);
+                  const baseId = Date.now();
+                  const nextDrafts: TheaFileDraft[] = [
+                    {
+                      id: `draft-lecture-${baseId}`,
+                      fileName: lectureTitle,
+                      sourceType: 'audio',
+                      content: text,
+                      wordCount,
+                    },
+                  ];
+                  snapshots.forEach((snap, idx) => {
+                    nextDrafts.push({
+                      id: `draft-snap-${baseId}-${idx}`,
+                      fileName: snap.title,
+                      sourceType: 'image',
+                      content: `Quadro/slide fotografado durante "${lectureTitle}": ${snap.title}`,
+                      wordCount: 8,
+                      previewDataUrl: snap.dataUrl,
+                    });
+                  });
+                  setFiles((prev) => [...prev, ...nextDrafts]);
+                }}
+              />
             </div>
           </div>
 
@@ -366,7 +398,16 @@ export function TheaStudyKitCreator({
                   className="well-3d rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                    {f.previewDataUrl ? (
+                      <img
+                        src={f.previewDataUrl}
+                        alt={f.fileName}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-lg object-cover border border-stone-300 shrink-0"
+                      />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                    )}
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-900 truncate">{f.fileName}</p>
                       <p className="text-[11px] text-slate-600 tabular-nums">

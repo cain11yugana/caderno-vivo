@@ -60,7 +60,7 @@ export function FloatingMusicPopup({
   return (
     <aside
       aria-label="Popup de música em segundo plano"
-      className="fixed bottom-4 right-4 z-40 w-[310px] sm:w-[348px] bg-gradient-to-b from-white to-slate-50 border border-slate-300/90 rounded-2xl shadow-[0_22px_46px_-12px_rgba(15,23,42,0.30),0_4px_0_rgba(203,213,225,0.75)] overflow-hidden"
+      className="fixed bottom-4 right-4 z-40 w-[min(calc(100vw-2rem),348px)] bg-gradient-to-b from-white to-slate-50 border border-slate-300/90 rounded-2xl shadow-[0_22px_46px_-12px_rgba(15,23,42,0.30),0_4px_0_rgba(203,213,225,0.75)] overflow-hidden"
     >
       <div className="px-3.5 py-2.5 bg-gradient-to-b from-slate-800 to-slate-900 border-b border-slate-950 text-white flex items-center justify-between gap-2">
         <button

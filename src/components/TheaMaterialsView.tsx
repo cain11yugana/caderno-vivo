@@ -11,6 +11,7 @@ import {
   Presentation,
   RefreshCw,
   Send,
+  Share2,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -23,17 +24,21 @@ import {
 } from '../utils/fileParser';
 import { retrieveRelevantChunks } from '../utils/ragRetriever';
 import { buildMicrophoneSourcePayload } from '../utils/podcastPlayer';
+import { LectureRecorderButton } from './LectureRecorderButton';
 import { MicrophoneRecorderButton } from './MicrophoneRecorderButton';
 
 interface TheaMaterialsViewProps {
   notebook: StudyNotebook;
   sources: StudySource[];
+  sourceImages?: Record<string, string>;
   onStartStudying: () => void;
+  onShare?: () => void;
   onAddSource: (payload: {
     title: string;
     sourceType: SourceType;
     content: string;
     wordCount: number;
+    previewDataUrl?: string;
   }) => Promise<void>;
   onDeleteSource: (sourceId: string) => void;
 }
@@ -49,7 +54,9 @@ interface QaHistoryEntry {
 export function TheaMaterialsView({
   notebook,
   sources,
+  sourceImages = {},
   onStartStudying,
+  onShare,
   onAddSource,
   onDeleteSource,
 }: TheaMaterialsViewProps) {
@@ -197,14 +204,26 @@ export function TheaMaterialsView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onStartStudying}
-            className="btn-3d-emerald inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl whitespace-nowrap shrink-0"
-          >
-            <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-            Comece a estudar
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {onShare && (
+              <button
+                type="button"
+                onClick={onShare}
+                className="btn-3d-secondary inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold rounded-xl whitespace-nowrap shrink-0"
+              >
+                <Share2 className="w-4 h-4 text-orange-600" aria-hidden="true" />
+                Compartilhar
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onStartStudying}
+              className="btn-3d-emerald inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl whitespace-nowrap shrink-0"
+            >
+              <Play className="w-4 h-4 fill-current" aria-hidden="true" />
+              Comece a estudar
+            </button>
+          </div>
         </div>
 
         {/* Sub-tabs: N materiais | Perguntar */}
@@ -282,6 +301,35 @@ export function TheaMaterialsView({
                     }
                   }}
                 />
+                <LectureRecorderButton
+                  idleLabel="Gravar aula (Áudio + Câmera)"
+                  disabled={isImporting}
+                  onError={(msg) => setErrorMsg(msg)}
+                  onLectureCaptured={async ({ title: lectureTitle, text, wordCount, snapshots }) => {
+                    setErrorMsg(null);
+                    setIsImporting(true);
+                    try {
+                      await onAddSource({
+                        title: lectureTitle,
+                        sourceType: 'audio',
+                        content: text,
+                        wordCount,
+                      });
+                      for (const snap of snapshots) {
+                        await onAddSource({
+                          title: snap.title,
+                          sourceType: 'image',
+                          content: `Quadro/slide fotografado durante "${lectureTitle}": ${snap.title}`,
+                          wordCount: 8,
+                          previewDataUrl: snap.dataUrl,
+                        });
+                      }
+                      setShowAddMenu(false);
+                    } finally {
+                      setIsImporting(false);
+                    }
+                  }}
+                />
                 <button
                   type="button"
                   onClick={() => setShowPasteBox((v) => !v)}
@@ -297,13 +345,13 @@ export function TheaMaterialsView({
               type="file"
               accept={SOURCE_FILE_ACCEPT}
               onChange={handleFilePick}
-              aria-label="Enviar PDF, slides PPTX, imagem OCR, áudio de aula ou texto para este kit"
+              aria-label="Enviar PDF, slides PPTX, imagem OCR, áudio/vídeo de aula ou texto para este kit"
               className="hidden"
             />
           </div>
 
           <p className="text-xs text-slate-600">
-            Aceita PDF, slides (.pptx), fotos de quadro/anotações (OCR em PNG/JPG/WEBP), gravações de aula (.mp3/.wav/.m4a), gravação direta pelo microfone e texto.
+            Aceita livros e apostilas em PDF, slides (.pptx), fotos de quadro/anotações (PNG/JPG/WEBP), gravações de aula (.mp3/.wav/.mp4/.webm), gravação ao vivo (áudio + câmera) e texto.
           </p>
 
           {showPasteBox && (
@@ -382,20 +430,29 @@ export function TheaMaterialsView({
                         onClick={() => setExpandedId(isExpanded ? null : src.id)}
                         className="flex items-center gap-3 text-left min-w-0 flex-1"
                       >
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold shrink-0 ${badgeTone}`}
-                        >
-                          {src.sourceType === 'slides' ? (
-                            <Presentation className="w-3.5 h-3.5" aria-hidden="true" />
-                          ) : src.sourceType === 'image' ? (
-                            <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                          ) : src.sourceType === 'audio' ? (
-                            <Mic className="w-3.5 h-3.5" aria-hidden="true" />
-                          ) : (
-                            <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-                          )}
-                          {badgeLabel}
-                        </span>
+                        {sourceImages[src.id] ? (
+                          <img
+                            src={sourceImages[src.id]}
+                            alt={src.title}
+                            referrerPolicy="no-referrer"
+                            className="w-11 h-11 rounded-lg object-cover border border-stone-300 shrink-0"
+                          />
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold shrink-0 ${badgeTone}`}
+                          >
+                            {src.sourceType === 'slides' ? (
+                              <Presentation className="w-3.5 h-3.5" aria-hidden="true" />
+                            ) : src.sourceType === 'image' ? (
+                              <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                            ) : src.sourceType === 'audio' ? (
+                              <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+                            ) : (
+                              <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                            {badgeLabel}
+                          </span>
+                        )}
                         <div className="min-w-0">
                           <p className="text-sm font-semibold text-slate-900 truncate">
                             {src.title}
@@ -417,9 +474,19 @@ export function TheaMaterialsView({
                     </div>
 
                     {isExpanded && (
-                      <p className="mt-3 pt-3 border-t border-stone-300/70 text-xs text-slate-700 leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap">
-                        {src.content}
-                      </p>
+                      <div className="mt-3 pt-3 border-t border-stone-300/70 space-y-2.5">
+                        {sourceImages[src.id] && (
+                          <img
+                            src={sourceImages[src.id]}
+                            alt={src.title}
+                            referrerPolicy="no-referrer"
+                            className="max-h-64 w-auto rounded-xl border border-stone-300 object-contain bg-white"
+                          />
+                        )}
+                        <p className="text-xs text-slate-700 leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap">
+                          {src.content}
+                        </p>
+                      </div>
                     )}
                   </div>
                 );

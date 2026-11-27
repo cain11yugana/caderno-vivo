@@ -7,12 +7,14 @@ import {
   Home,
   ListChecks,
   Menu,
+  RefreshCw,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SummaryAndNotionView } from './components/SummaryAndNotionView';
 import { QuizAndActiveRecallView } from './components/QuizAndActiveRecallView';
-import { MindMapView } from './components/MindMapView';
+import { NotionBlockEditorView } from './components/NotionBlockEditorView';
+import { NotebookOrganizationView } from './components/NotebookOrganizationView';
 import { PodcastStudioView } from './components/PodcastStudioView';
 import { CalendarScheduleView } from './components/CalendarScheduleView';
 import { MusicStudioView } from './components/MusicStudioView';
@@ -22,6 +24,7 @@ import { TheaLeftRail, type TheaWorkspaceTab } from './components/TheaLeftRail';
 import { TheaHomeDashboard } from './components/TheaHomeDashboard';
 import { TheaMaterialsView } from './components/TheaMaterialsView';
 import { QuickFireFlashcardPopup } from './components/QuickFireFlashcardPopup';
+import { ShareContentModal } from './components/ShareContentModal';
 import type { LevelUpEvent } from './components/SubjectLevelCard';
 import {
   connectGoogleCalendar,
@@ -37,7 +40,6 @@ import {
   ensureUserProfile,
   safeId,
   saveFlashcardToCloud,
-  saveMindMapToCloud,
   saveNotebookToCloud,
   savePodcastToCloud,
   saveQuizToCloud,
@@ -91,6 +93,16 @@ import {
   loadAllPodcastAudioLocally,
   savePodcastAudioLocally,
 } from './utils/podcastStorage';
+import {
+  deleteSourceImageLocally,
+  loadAllSourceImagesLocally,
+  saveSourceImageLocally,
+} from './utils/sourceImageStorage';
+import {
+  loadFullBundlesFromIndexedDb,
+  saveFullBundlesToIndexedDb,
+} from './utils/unlimitedStore';
+import type { SharedKitPayload } from './utils/shareContent';
 import { calculateNextSm2Review, type ReviewSlotSuggestion, type Sm2Rating } from './utils/spacedRepetition';
 import { buildTheaSourceDocument } from './utils/theaStudyKit';
 
@@ -125,6 +137,7 @@ function CadernoVivoWorkspace() {
   // Cloud Real-Time Sync State (Firebase Auth + Firestore)
   const [syncUser, setSyncUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [globalUpdateMessage, setGlobalUpdateMessage] = useState<string | null>(null);
   const [cloudNotebooks, setCloudNotebooks] = useState<StudyNotebook[]>([]);
   const [cloudSources, setCloudSources] = useState<StudySource[]>([]);
   const [cloudQuizzes, setCloudQuizzes] = useState<QuizSet[]>([]);
@@ -137,6 +150,12 @@ function CadernoVivoWorkspace() {
   const [audioCache, setAudioCache] = useState<
     Record<string, { audioBase64: string; audioMimeType: 'audio/mpeg'; durationSeconds: number }>
   >({});
+  // Local image & snapshot previews (persisted in IndexedDB to keep Firestore docs clean)
+  const [sourceImageCache, setSourceImageCache] = useState<Record<string, string>>({});
+  const [sharingNotebookId, setSharingNotebookId] = useState<string | null>(null);
+  const [incomingShare, setIncomingShare] = useState<SharedKitPayload | null>(null);
+  const [shareLoadError, setShareLoadError] = useState<string | null>(null);
+  const idbHydratedRef = useRef(false);
 
   // Google Calendar OAuth State
   const [isCalendarConnected, setIsCalendarConnected] = useState(false);
@@ -181,6 +200,24 @@ function CadernoVivoWorkspace() {
   }, [currentTrack?.id, isMusicPlaying]);
 
   useEffect(() => {
+    let active = true;
+    void loadFullBundlesFromIndexedDb().then((stored) => {
+      if (!active) return;
+      idbHydratedRef.current = true;
+      if (stored && stored.length > 0) {
+        setLocalBundles(stored);
+        setActiveNotebookId((prev) => prev ?? stored[0].notebook.id);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (idbHydratedRef.current) {
+      void saveFullBundlesToIndexedDb(localBundles);
+    }
     try {
       const compact = localBundles.map((b) => ({
         ...b,
@@ -188,7 +225,7 @@ function CadernoVivoWorkspace() {
       }));
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(compact));
     } catch {
-      // ignore quota limits
+      // ignore localStorage ~5MB quota limits; IndexedDB holds unlimited bundles
     }
   }, [localBundles]);
 
@@ -198,6 +235,40 @@ function CadernoVivoWorkspace() {
       if (!active || Object.keys(cachedMap).length === 0) return;
       setAudioCache((prev) => ({ ...cachedMap, ...prev }));
     });
+    void loadAllSourceImagesLocally().then((imgMap) => {
+      if (!active || Object.keys(imgMap).length === 0) return;
+      setSourceImageCache((prev) => ({ ...imgMap, ...prev }));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const shareId = params.get('share')?.trim();
+    if (!shareId) return;
+
+    let active = true;
+    void fetch(`/api/share/${encodeURIComponent(shareId)}`)
+      .then(async (res) => {
+        const data = (await res.json()) as SharedKitPayload & { error?: string };
+        if (!res.ok || !data.notebook) {
+          throw new Error(data.error || 'Link compartilhado não encontrado.');
+        }
+        if (active) {
+          setIncomingShare(data);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setShareLoadError(
+            err instanceof Error ? err.message : 'Erro ao abrir kit compartilhado.'
+          );
+        }
+      });
+
     return () => {
       active = false;
     };
@@ -242,13 +313,18 @@ function CadernoVivoWorkspace() {
 
   useEffect(() => {
     if (!syncUser) return;
+    setGlobalUpdateMessage('Atualizando e carregando seus cadernos sincronizados...');
     const unsub = subscribeUserNotebooks(syncUser.uid, (items) => {
       setCloudNotebooks(items);
+      setGlobalUpdateMessage(null);
       if (items.length > 0 && !items.some((n) => n.id === activeNotebookId)) {
         setActiveNotebookId(items[0].id);
       }
     });
-    return unsub;
+    return () => {
+      setGlobalUpdateMessage(null);
+      unsub();
+    };
   }, [syncUser?.uid]);
 
   useEffect(() => {
@@ -531,26 +607,28 @@ function CadernoVivoWorkspace() {
   };
 
   const handleCreateTheaStudyKit = async (payload: CreateTheaStudyKitPayload) => {
-    const sourcesText = buildTheaSourceDocument({
-      subject: payload.subject,
-      title: payload.title,
-      extraInfo: payload.extraInfo,
-      files: payload.files,
-    });
-
-    const res = await fetch('/api/study/thea-kit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    setGlobalUpdateMessage('Atualizando biblioteca e montando seu Kit de Estudo...');
+    try {
+      const sourcesText = buildTheaSourceDocument({
         subject: payload.subject,
         title: payload.title,
         extraInfo: payload.extraInfo,
-        sourcesText,
-        summaryStyle: payload.summaryStyle,
-        difficulty: payload.difficulty,
-        questionCount: payload.questionCount,
-      }),
-    });
+        files: payload.files,
+      });
+
+      const res = await fetch('/api/study/thea-kit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subject: payload.subject,
+          title: payload.title,
+          extraInfo: payload.extraInfo,
+          sourcesText,
+          summaryStyle: payload.summaryStyle,
+          difficulty: payload.difficulty,
+          questionCount: payload.questionCount,
+        }),
+      });
 
     const data = (await res.json()) as {
       summaryMarkdown?: string;
@@ -580,15 +658,22 @@ function CadernoVivoWorkspace() {
       updatedAtIso: nowIso,
     };
 
-    const newSources: StudySource[] = payload.files.map((file, idx) => ({
-      id: safeId(`src-${Date.now()}-${idx}`),
-      notebookId: nbId,
-      title: file.fileName,
-      sourceType: file.sourceType,
-      content: file.content,
-      wordCount: file.wordCount,
-      createdAtIso: nowIso,
-    }));
+    const newSources: StudySource[] = payload.files.map((file, idx) => {
+      const srcId = safeId(`src-${Date.now()}-${idx}`);
+      if (file.previewDataUrl) {
+        setSourceImageCache((prev) => ({ ...prev, [srcId]: file.previewDataUrl! }));
+        void saveSourceImageLocally(srcId, file.previewDataUrl);
+      }
+      return {
+        id: srcId,
+        notebookId: nbId,
+        title: file.fileName,
+        sourceType: file.sourceType,
+        content: file.content,
+        wordCount: file.wordCount,
+        createdAtIso: nowIso,
+      };
+    });
 
     if (payload.extraInfo.trim()) {
       newSources.push({
@@ -648,10 +733,13 @@ function CadernoVivoWorkspace() {
       ]);
     }
 
-    setActiveNotebookId(nbId);
-    setIsCreatingTheaKit(false);
-    setActiveTab('summary');
-    window.scrollTo({ top: 0 });
+      setActiveNotebookId(nbId);
+      setIsCreatingTheaKit(false);
+      setActiveTab('summary');
+      window.scrollTo({ top: 0 });
+    } finally {
+      setGlobalUpdateMessage(null);
+    }
   };
 
   const handleAddSource = async (payload: {
@@ -659,10 +747,12 @@ function CadernoVivoWorkspace() {
     sourceType: SourceType;
     content: string;
     wordCount: number;
+    previewDataUrl?: string;
   }) => {
     if (!activeNotebook) return;
+    const srcId = safeId(`src-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`);
     const src: StudySource = {
-      id: safeId(`src-${Date.now()}`),
+      id: srcId,
       notebookId: activeNotebook.id,
       title: payload.title,
       sourceType: payload.sourceType,
@@ -670,6 +760,11 @@ function CadernoVivoWorkspace() {
       wordCount: payload.wordCount,
       createdAtIso: new Date().toISOString(),
     };
+
+    if (payload.previewDataUrl) {
+      setSourceImageCache((prev) => ({ ...prev, [srcId]: payload.previewDataUrl! }));
+      void saveSourceImageLocally(srcId, payload.previewDataUrl);
+    }
 
     if (syncUser) {
       await saveSourceToCloud(syncUser.uid, activeNotebook.id, src);
@@ -683,6 +778,13 @@ function CadernoVivoWorkspace() {
 
   const handleDeleteSource = async (sourceId: string) => {
     if (!activeNotebook) return;
+    setSourceImageCache((prev) => {
+      if (!(sourceId in prev)) return prev;
+      const next = { ...prev };
+      delete next[sourceId];
+      return next;
+    });
+    void deleteSourceImageLocally(sourceId);
     if (syncUser) {
       await deleteSourceFromCloud(syncUser.uid, activeNotebook.id, sourceId);
     } else {
@@ -693,63 +795,158 @@ function CadernoVivoWorkspace() {
     }
   };
 
-  const handleRegenerateSummary = async () => {
-    if (!activeNotebook) return;
-    const res = await fetch('/api/study/summarize', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: activeNotebook.title,
-        subject: activeNotebook.subject,
-        sourcesText: combinedSourcesText,
-      }),
-    });
-    const data = (await res.json()) as {
-      summaryMarkdown?: string;
-      feynmanSummary?: string;
-      keyTakeaways?: string[];
-      flashcards?: Array<{ front: string; back: string }>;
-      error?: string;
-    };
-    if (!res.ok) {
-      throw new Error(data.error || 'Erro ao sintetizar resumo.');
-    }
+  const clearShareQueryFromUrl = () => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('share');
+    window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+  };
 
-    const updatedNotebook: StudyNotebook = {
-      ...activeNotebook,
-      summaryMarkdown: data.summaryMarkdown ?? '',
-      feynmanSummary: data.feynmanSummary ?? '',
-      keyTakeaways: data.keyTakeaways ?? [],
-      updatedAtIso: new Date().toISOString(),
+  const handleImportSharedKit = async () => {
+    if (!incomingShare) return;
+    const nowIso = new Date().toISOString();
+    const nbId = safeId(`nb-share-${Date.now()}`);
+
+    const importedNotebook: StudyNotebook = {
+      id: nbId,
+      title: incomingShare.notebook.title,
+      subject: incomingShare.notebook.subject,
+      summaryMarkdown: incomingShare.notebook.summaryMarkdown,
+      feynmanSummary: incomingShare.notebook.feynmanSummary,
+      keyTakeaways: incomingShare.notebook.keyTakeaways,
+      updatedAtIso: nowIso,
     };
 
-    const newCards: Flashcard[] = (data.flashcards ?? []).map((fc, i) => ({
-      id: safeId(`fc-${Date.now()}-${i}`),
-      notebookId: activeNotebook.id,
-      front: fc.front,
-      back: fc.back,
+    const importedSources: StudySource[] = incomingShare.sources.map((s, idx) => ({
+      id: safeId(`src-sh-${Date.now()}-${idx}`),
+      notebookId: nbId,
+      title: s.title,
+      sourceType: s.sourceType,
+      content: s.content,
+      wordCount: s.wordCount,
+      createdAtIso: nowIso,
+    }));
+
+    const importedCards: Flashcard[] = incomingShare.flashcards.map((c, idx) => ({
+      id: safeId(`fc-sh-${Date.now()}-${idx}`),
+      notebookId: nbId,
+      front: c.front,
+      back: c.back,
       easeFactor: 2.5,
       intervalDays: 1,
       repetitions: 0,
-      nextReviewIso: new Date().toISOString(),
+      nextReviewIso: nowIso,
     }));
 
+    const importedQuizzes: QuizSet[] = incomingShare.quizzes
+      .filter((q) => q.questions.length > 0)
+      .map((q, idx) => ({
+        id: safeId(`quiz-sh-${Date.now()}-${idx}`),
+        notebookId: nbId,
+        title: q.title,
+        difficulty: q.difficulty,
+        questions: q.questions,
+        lastScore: -1,
+        totalQuestions: q.questions.length,
+        createdAtIso: nowIso,
+      }));
+
     if (syncUser) {
-      await saveNotebookToCloud(syncUser.uid, updatedNotebook);
-      for (const card of newCards) {
-        await saveFlashcardToCloud(syncUser.uid, activeNotebook.id, card);
+      await saveNotebookToCloud(syncUser.uid, importedNotebook);
+      for (const src of importedSources) {
+        await saveSourceToCloud(syncUser.uid, nbId, src);
+      }
+      for (const card of importedCards) {
+        await saveFlashcardToCloud(syncUser.uid, nbId, card);
+      }
+      for (const qz of importedQuizzes) {
+        await saveQuizToCloud(syncUser.uid, nbId, qz);
       }
     } else {
-      updateLocalBundle(activeNotebook.id, (b) => ({
-        ...b,
-        notebook: updatedNotebook,
-        flashcards: [...newCards, ...b.flashcards],
+      setLocalBundles((prev) => [
+        {
+          notebook: importedNotebook,
+          sources: importedSources,
+          quizzes: importedQuizzes,
+          flashcards: importedCards,
+          mindMap: null,
+          podcasts: [],
+          reviews: [],
+        },
+        ...prev,
+      ]);
+    }
+
+    setIncomingShare(null);
+    clearShareQueryFromUrl();
+    setActiveNotebookId(nbId);
+    setActiveTab('summary');
+  };
+
+  const handleRegenerateSummary = async () => {
+    if (!activeNotebook) return;
+    setGlobalUpdateMessage('Atualizando resumo completo com base nos materiais...');
+    try {
+      const res = await fetch('/api/study/summarize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: activeNotebook.title,
+          subject: activeNotebook.subject,
+          sourcesText: combinedSourcesText,
+        }),
+      });
+      const data = (await res.json()) as {
+        summaryMarkdown?: string;
+        feynmanSummary?: string;
+        keyTakeaways?: string[];
+        flashcards?: Array<{ front: string; back: string }>;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao sintetizar resumo.');
+      }
+
+      const updatedNotebook: StudyNotebook = {
+        ...activeNotebook,
+        summaryMarkdown: data.summaryMarkdown ?? '',
+        feynmanSummary: data.feynmanSummary ?? '',
+        keyTakeaways: data.keyTakeaways ?? [],
+        updatedAtIso: new Date().toISOString(),
+      };
+
+      const newCards: Flashcard[] = (data.flashcards ?? []).map((fc, i) => ({
+        id: safeId(`fc-${Date.now()}-${i}`),
+        notebookId: activeNotebook.id,
+        front: fc.front,
+        back: fc.back,
+        easeFactor: 2.5,
+        intervalDays: 1,
+        repetitions: 0,
+        nextReviewIso: new Date().toISOString(),
       }));
+
+      if (syncUser) {
+        await saveNotebookToCloud(syncUser.uid, updatedNotebook);
+        for (const card of newCards) {
+          await saveFlashcardToCloud(syncUser.uid, activeNotebook.id, card);
+        }
+      } else {
+        updateLocalBundle(activeNotebook.id, (b) => ({
+          ...b,
+          notebook: updatedNotebook,
+          flashcards: [...newCards, ...b.flashcards],
+        }));
+      }
+    } finally {
+      setGlobalUpdateMessage(null);
     }
   };
 
   const handleAdjustSummary = async (
-    action: 'expand' | 'condense'
+    action: 'expand' | 'condense',
+    customInstruction?: string,
+    targetTopic?: string
   ): Promise<{ insufficientInfo: boolean; warningMessage?: string }> => {
     if (!activeNotebook) {
       return {
@@ -758,61 +955,76 @@ function CadernoVivoWorkspace() {
       };
     }
 
-    const res = await fetch('/api/study/adjust-summary', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: activeNotebook.title,
-        subject: activeNotebook.subject,
-        action,
-        currentSummaryMarkdown: activeNotebook.summaryMarkdown,
-        sourcesText: combinedSourcesText,
-      }),
-    });
+    setGlobalUpdateMessage(
+      action === 'expand'
+        ? targetTopic
+          ? `Reescrevendo "${targetTopic}" explicando melhor com dados do material...`
+          : 'Reescrevendo resumo explicando melhor com os detalhes do material...'
+        : targetTopic
+        ? `Resumindo "${targetTopic}" em poucas palavras...`
+        : 'Resumindo tópicos com poucas palavras mantendo todos os temas...'
+    );
+    try {
+      const res = await fetch('/api/study/adjust-summary', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: activeNotebook.title,
+          subject: activeNotebook.subject,
+          action,
+          targetTopic,
+          customInstruction,
+          currentSummaryMarkdown: activeNotebook.summaryMarkdown,
+          sourcesText: combinedSourcesText,
+        }),
+      });
 
-    const data = (await res.json()) as {
-      insufficientInfo?: boolean;
-      warningMessage?: string;
-      summaryMarkdown?: string;
-      feynmanSummary?: string;
-      keyTakeaways?: string[];
-      error?: string;
-    };
-
-    if (!res.ok) {
-      throw new Error(data.error || 'Erro ao ajustar tamanho do resumo.');
-    }
-
-    if (data.insufficientInfo) {
-      return {
-        insufficientInfo: true,
-        warningMessage:
-          data.warningMessage ||
-          'Não há informações suficientes nos materiais conectados para ampliar este resumo sem inventar conteúdo.',
+      const data = (await res.json()) as {
+        insufficientInfo?: boolean;
+        warningMessage?: string;
+        summaryMarkdown?: string;
+        feynmanSummary?: string;
+        keyTakeaways?: string[];
+        error?: string;
       };
+
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao ajustar tamanho do resumo.');
+      }
+
+      if (data.insufficientInfo) {
+        return {
+          insufficientInfo: true,
+          warningMessage:
+            data.warningMessage ||
+            'Não há informações suficientes nos materiais conectados para ampliar este resumo sem inventar conteúdo.',
+        };
+      }
+
+      const updatedNotebook: StudyNotebook = {
+        ...activeNotebook,
+        summaryMarkdown: data.summaryMarkdown ?? activeNotebook.summaryMarkdown,
+        feynmanSummary: data.feynmanSummary || activeNotebook.feynmanSummary,
+        keyTakeaways:
+          data.keyTakeaways && data.keyTakeaways.length > 0
+            ? data.keyTakeaways
+            : activeNotebook.keyTakeaways,
+        updatedAtIso: new Date().toISOString(),
+      };
+
+      if (syncUser) {
+        await saveNotebookToCloud(syncUser.uid, updatedNotebook);
+      } else {
+        updateLocalBundle(activeNotebook.id, (b) => ({
+          ...b,
+          notebook: updatedNotebook,
+        }));
+      }
+
+      return { insufficientInfo: false };
+    } finally {
+      setGlobalUpdateMessage(null);
     }
-
-    const updatedNotebook: StudyNotebook = {
-      ...activeNotebook,
-      summaryMarkdown: data.summaryMarkdown ?? activeNotebook.summaryMarkdown,
-      feynmanSummary: data.feynmanSummary || activeNotebook.feynmanSummary,
-      keyTakeaways:
-        data.keyTakeaways && data.keyTakeaways.length > 0
-          ? data.keyTakeaways
-          : activeNotebook.keyTakeaways,
-      updatedAtIso: new Date().toISOString(),
-    };
-
-    if (syncUser) {
-      await saveNotebookToCloud(syncUser.uid, updatedNotebook);
-    } else {
-      updateLocalBundle(activeNotebook.id, (b) => ({
-        ...b,
-        notebook: updatedNotebook,
-      }));
-    }
-
-    return { insufficientInfo: false };
   };
 
   const handleGenerateQuiz = async (difficulty: QuizDifficulty, questionCount: number) => {
@@ -1024,55 +1236,6 @@ function CadernoVivoWorkspace() {
       updateLocalBundle(activeNotebook.id, (b) => ({
         ...b,
         flashcards: [card, ...b.flashcards],
-      }));
-    }
-  };
-
-  const handleGenerateMindMap = async () => {
-    if (!activeNotebook) return;
-    const res = await fetch('/api/study/mindmap', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: activeNotebook.title,
-        sourcesText: combinedSourcesText,
-      }),
-    });
-    const data = (await res.json()) as {
-      rootTitle?: string;
-      nodes?: MindMap['nodes'];
-      error?: string;
-    };
-    if (!res.ok || !data.nodes) {
-      throw new Error(data.error || 'Erro ao gerar mapa mental.');
-    }
-
-    const map: MindMap = {
-      id: mindMap?.id ?? safeId(`mm-${activeNotebook.id}`),
-      notebookId: activeNotebook.id,
-      rootTitle: data.rootTitle || activeNotebook.title,
-      nodes: data.nodes,
-      updatedAtIso: new Date().toISOString(),
-    };
-
-    if (syncUser) {
-      await saveMindMapToCloud(syncUser.uid, activeNotebook.id, map);
-    } else {
-      updateLocalBundle(activeNotebook.id, (b) => ({
-        ...b,
-        mindMap: map,
-      }));
-    }
-  };
-
-  const handleSaveMindMap = async (updatedMap: MindMap) => {
-    if (!activeNotebook) return;
-    if (syncUser) {
-      await saveMindMapToCloud(syncUser.uid, activeNotebook.id, updatedMap);
-    } else {
-      updateLocalBundle(activeNotebook.id, (b) => ({
-        ...b,
-        mindMap: updatedMap,
       }));
     }
   };
@@ -1392,7 +1555,7 @@ function CadernoVivoWorkspace() {
           className="h-[3px] w-full bg-gradient-to-r from-orange-500 via-amber-400 via-emerald-500 to-blue-600"
           aria-hidden="true"
         />
-        <div className="px-4 sm:px-6 h-[61px] flex items-center justify-between gap-4 md:gap-8">
+        <div className="px-4 sm:px-6 h-[61px] flex items-center justify-between gap-2 md:gap-4 lg:gap-8">
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
@@ -1408,7 +1571,7 @@ function CadernoVivoWorkspace() {
                 e.preventDefault();
                 handleSelectWorkspaceTab('home');
               }}
-              className="inline-flex items-center gap-2 font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 font-display text-base lg:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
             >
               <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-orange-500 to-amber-500 text-white flex items-center justify-center shadow-[0_2px_0_#9a3412]">
                 <BookMarked className="w-4 h-4" aria-hidden="true" />
@@ -1419,7 +1582,7 @@ function CadernoVivoWorkspace() {
 
           <nav
             aria-label="Navegação principal"
-            className="hidden md:flex items-center gap-5 h-full"
+            className="hidden md:flex items-center gap-3 lg:gap-5 h-full"
           >
             {topNavItems.map((item) => {
               const active = !isCreatingTheaKit && activeTab === item.id;
@@ -1430,7 +1593,7 @@ function CadernoVivoWorkspace() {
                   type="button"
                   disabled={disabled}
                   onClick={() => handleSelectWorkspaceTab(item.id)}
-                  className={`h-full inline-flex items-center text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                  className={`h-full inline-flex items-center text-xs lg:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? 'border-orange-600 text-orange-700'
                       : disabled
@@ -1469,8 +1632,8 @@ function CadernoVivoWorkspace() {
                     <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
                   </svg>
                 </div>
-                <span className="gsi-material-button-contents hidden sm:inline">Sincronizar com Google</span>
-                <span className="gsi-material-button-contents sm:hidden">Entrar</span>
+                <span className="gsi-material-button-contents hidden lg:inline">Sincronizar com Google</span>
+                <span className="gsi-material-button-contents lg:hidden">Entrar</span>
               </div>
             </button>
           )}
@@ -1503,6 +1666,72 @@ function CadernoVivoWorkspace() {
             </div>
           )}
 
+          {shareLoadError && (
+            <div
+              role="alert"
+              className="p-3 text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between gap-3"
+            >
+              <span>{shareLoadError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShareLoadError(null);
+                  clearShareQueryFromUrl();
+                }}
+                className="font-semibold underline shrink-0"
+              >
+                Fechar
+              </button>
+            </div>
+          )}
+
+          {incomingShare && (
+            <section className="card-3d rounded-2xl p-4 bg-gradient-to-r from-emerald-50 via-teal-50 to-amber-50 border-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-emerald-900">
+                  Kit de estudo compartilhado recebido · {incomingShare.notebook.subject}
+                </p>
+                <p className="text-sm font-bold text-slate-900">
+                  {incomingShare.notebook.title}
+                </p>
+                <p className="text-[11px] text-slate-600">
+                  {incomingShare.flashcards.length} flashcards ·{' '}
+                  {incomingShare.quizzes.reduce((sum, q) => sum + q.questions.length, 0)} questões
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIncomingShare(null);
+                    clearShareQueryFromUrl();
+                  }}
+                  className="px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                >
+                  Descartar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleImportSharedKit()}
+                  className="btn-3d-emerald px-4 py-2 text-xs font-semibold rounded-xl whitespace-nowrap"
+                >
+                  Importar para Minha Biblioteca
+                </button>
+              </div>
+            </section>
+          )}
+
+          {globalUpdateMessage && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-3.5 rounded-2xl bg-sky-50 border border-sky-300 text-sky-950 text-xs font-semibold flex items-center gap-3 shadow-xs"
+            >
+              <RefreshCw className="w-4 h-4 text-sky-700 animate-spin shrink-0" aria-hidden="true" />
+              <span>{globalUpdateMessage}</span>
+            </div>
+          )}
+
           {isCreatingTheaKit ? (
             <TheaStudyKitCreator
               hasExistingNotebooks={Boolean(activeNotebook)}
@@ -1529,6 +1758,7 @@ function CadernoVivoWorkspace() {
                 setActiveNotebookId(nbId);
                 setActiveTab('materials');
               }}
+              onShareKit={(nbId) => setSharingNotebookId(nbId)}
             />
           ) : (
             <>
@@ -1536,7 +1766,9 @@ function CadernoVivoWorkspace() {
                 <TheaMaterialsView
                   notebook={activeNotebook}
                   sources={sources}
+                  sourceImages={sourceImageCache}
                   onStartStudying={() => setActiveTab('smart')}
+                  onShare={() => setSharingNotebookId(activeNotebook.id)}
                   onAddSource={handleAddSource}
                   onDeleteSource={handleDeleteSource}
                 />
@@ -1546,6 +1778,7 @@ function CadernoVivoWorkspace() {
                 <SummaryAndNotionView
                   notebook={activeNotebook}
                   sources={sources}
+                  sourceImages={sourceImageCache}
                   allBundles={allBundles}
                   subjectLevels={subjectLevels}
                   quizCount={quizzes.reduce((sum, q) => sum + q.questions.length, 0)}
@@ -1557,6 +1790,7 @@ function CadernoVivoWorkspace() {
                   onGoToCalendarTab={() => setActiveTab('calendar')}
                   onGoToMaterialsTab={() => setActiveTab('materials')}
                   onOpenTheaCreator={() => setIsCreatingTheaKit(true)}
+                  onShare={() => setSharingNotebookId(activeNotebook.id)}
                   onRegenerateSummary={handleRegenerateSummary}
                   onAdjustSummary={handleAdjustSummary}
                 />
@@ -1588,15 +1822,12 @@ function CadernoVivoWorkspace() {
                 />
               )}
 
-              {activeTab === 'mindmap' && (
-                <MindMapView
-                  notebookId={activeNotebook.id}
-                  notebookTitle={activeNotebook.title}
-                  hasSources={sources.length > 0}
-                  mindMap={mindMap}
-                  onGenerateMindMap={handleGenerateMindMap}
-                  onSaveMindMap={handleSaveMindMap}
-                />
+              {activeTab === 'notes' && (
+                <NotionBlockEditorView notebook={activeNotebook} />
+              )}
+
+              {activeTab === 'notebook_org' && (
+                <NotebookOrganizationView notebook={activeNotebook} reviews={reviews} />
               )}
 
               {activeTab === 'podcast' && (
@@ -1674,6 +1905,36 @@ function CadernoVivoWorkspace() {
           onClosePopup={handleCloseMusicPopup}
         />
       )}
+
+      {sharingNotebookId && (() => {
+        const targetBundle =
+          allBundles.find((b) => b.notebook.id === sharingNotebookId) ??
+          (activeNotebook && activeNotebook.id === sharingNotebookId
+            ? {
+                notebook: activeNotebook,
+                sources,
+                quizzes,
+                flashcards,
+                mindMap,
+                podcasts,
+                reviews,
+              }
+            : null);
+        if (!targetBundle) return null;
+        const shareImages = targetBundle.sources
+          .filter((s) => Boolean(sourceImageCache[s.id]))
+          .map((s) => ({ title: s.title, dataUrl: sourceImageCache[s.id] }));
+        return (
+          <ShareContentModal
+            notebook={targetBundle.notebook}
+            sources={targetBundle.sources}
+            flashcards={targetBundle.flashcards}
+            quizzes={targetBundle.quizzes}
+            sourceImages={shareImages}
+            onClose={() => setSharingNotebookId(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

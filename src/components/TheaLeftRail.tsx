@@ -1,16 +1,17 @@
 import React from 'react';
 import {
   BookOpen,
+  BookOpenCheck,
   BookPlus,
   Calendar,
   Compass,
   FileText,
-  GitFork,
   Headphones,
   Home,
   Layers,
   ListChecks,
   Music2,
+  NotebookPen,
   X,
   Zap,
 } from 'lucide-react';
@@ -23,7 +24,8 @@ export type TheaWorkspaceTab =
   | 'summary'
   | 'flashcards'
   | 'quiz'
-  | 'mindmap'
+  | 'notes'
+  | 'notebook_org'
   | 'podcast'
   | 'music'
   | 'calendar';
@@ -107,11 +109,19 @@ const EXTRA_TOOLS: Array<{
   requiresNotebook?: boolean;
 }> = [
   {
-    id: 'mindmap',
-    label: 'Mapa Mental',
-    icon: GitFork,
+    id: 'notes',
+    label: 'Bloco de Notas',
+    icon: NotebookPen,
     activeIconClass: 'text-amber-300',
     activeBgClass: 'bg-amber-400/18 text-white border-amber-400/40',
+    requiresNotebook: true,
+  },
+  {
+    id: 'notebook_org',
+    label: 'Organização em Caderno',
+    icon: BookOpenCheck,
+    activeIconClass: 'text-teal-300',
+    activeBgClass: 'bg-teal-400/18 text-white border-teal-400/40',
     requiresNotebook: true,
   },
   {
@@ -172,7 +182,7 @@ export function TheaLeftRail({
           onSelectTab(item.id);
           onCloseMobile();
         }}
-        className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-xl border transition-all text-left whitespace-nowrap ${
+        className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-[13px] font-medium rounded-xl border transition-all text-left whitespace-nowrap ${
           isActive
             ? `${item.activeBgClass} font-semibold shadow-xs`
             : isDisabled
@@ -263,12 +273,12 @@ export function TheaLeftRail({
 
   return (
     <>
-      <aside className="hidden lg:block w-60 shrink-0 h-[calc(100vh-64px)] sticky top-[64px]">
+      <aside className="hidden lg:block w-64 shrink-0 h-[calc(100vh-64px)] sticky top-[64px]">
         {railBody}
       </aside>
 
       {isOpenMobile && (
-        <div className="fixed inset-0 z-40 lg:hidden flex">
+        <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
             className="fixed inset-0 bg-slate-950/55"
             onClick={onCloseMobile}

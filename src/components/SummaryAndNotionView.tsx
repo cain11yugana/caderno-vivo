@@ -13,6 +13,7 @@ import {
   Maximize2,
   Minimize2,
   RefreshCw,
+  Share2,
 } from 'lucide-react';
 import type { StudyNotebook, StudySource } from '../types/study';
 import {
@@ -28,14 +29,19 @@ import {
 import {
   buildSummaryPdfFilename,
   generateSummaryPdfBlob,
+  type PdfAttachedImage,
 } from '../utils/summaryPdf';
-import { assessSummaryAdjustmentFeasibility } from '../utils/summaryLength';
+import {
+  assessSummaryAdjustmentFeasibility,
+  extractSummaryTopics,
+} from '../utils/summaryLength';
 import { StudyTimeDonutCard } from './StudyTimeDonutCard';
 import { SubjectLevelCard, type LevelUpEvent } from './SubjectLevelCard';
 
 interface SummaryAndNotionViewProps {
   notebook: StudyNotebook;
   sources: StudySource[];
+  sourceImages?: Record<string, string>;
   allBundles: NotebookBundle[];
   subjectLevels: SubjectLevelStat[];
   quizCount?: number;
@@ -47,8 +53,13 @@ interface SummaryAndNotionViewProps {
   onGoToCalendarTab?: () => void;
   onGoToMaterialsTab?: () => void;
   onOpenTheaCreator?: () => void;
+  onShare?: () => void;
   onRegenerateSummary: () => Promise<void>;
-  onAdjustSummary?: (action: 'expand' | 'condense') => Promise<{
+  onAdjustSummary?: (
+    action: 'expand' | 'condense',
+    customInstruction?: string,
+    targetTopic?: string
+  ) => Promise<{
     insufficientInfo: boolean;
     warningMessage?: string;
   }>;
@@ -126,6 +137,16 @@ function SafeMarkdownView({ markdown }: { markdown: string }) {
             </div>
           );
         }
+        if (/^Memoriza[çc][ãa]o:/i.test(line)) {
+          return (
+            <div
+              key={idx}
+              className="p-3.5 rounded-xl bg-amber-50/90 border-l-4 border-amber-500 border-y border-r border-amber-200 text-amber-950 text-sm"
+            >
+              {renderFormattedLine(line)}
+            </div>
+          );
+        }
         return <p key={idx}>{renderFormattedLine(line)}</p>;
       })}
     </div>
@@ -135,6 +156,7 @@ function SafeMarkdownView({ markdown }: { markdown: string }) {
 export function SummaryAndNotionView({
   notebook,
   sources,
+  sourceImages = {},
   allBundles,
   subjectLevels,
   quizCount = 0,
@@ -146,17 +168,25 @@ export function SummaryAndNotionView({
   onGoToCalendarTab,
   onGoToMaterialsTab,
   onOpenTheaCreator,
+  onShare,
   onRegenerateSummary,
   onAdjustSummary,
 }: SummaryAndNotionViewProps) {
   const [viewMode, setViewMode] = useState<'guide' | 'highlights'>('guide');
   const [isGenerating, setIsGenerating] = useState(false);
   const [adjustingAction, setAdjustingAction] = useState<'expand' | 'condense' | null>(null);
+  const [targetTopic, setTargetTopic] = useState<string>('');
+  const [customInstruction, setCustomInstruction] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [insufficientWarning, setInsufficientWarning] = useState<string | null>(null);
   const [checkedTakeaways, setCheckedTakeaways] = useState<Record<string, boolean>>({});
   const [downloadedNotice, setDownloadedNotice] = useState<'txt' | 'pdf' | null>(null);
   const prefersReducedMotion = useReducedMotion();
+
+  const summaryTopics = extractSummaryTopics(notebook.summaryMarkdown || '');
+  const attachedImages: PdfAttachedImage[] = sources
+    .filter((src) => Boolean(sourceImages[src.id]))
+    .map((src) => ({ title: src.title, dataUrl: sourceImages[src.id] }));
 
   const celebratingStat = recentLevelUp
     ? subjectLevels.find((s) => isSubjectCelebrating(recentLevelUp, s.subject))
@@ -180,11 +210,16 @@ export function SummaryAndNotionView({
     if (!onAdjustSummary) return;
     setErrorMsg(null);
     setInsufficientWarning(null);
+    const trimmedInstruction = customInstruction.trim();
+
+    const resolvedTopic = targetTopic && summaryTopics.includes(targetTopic) ? targetTopic : undefined;
 
     const feasibility = assessSummaryAdjustmentFeasibility({
       currentMarkdown: notebook.summaryMarkdown,
       sources,
       action,
+      customInstruction: trimmedInstruction,
+      targetTopic: resolvedTopic,
     });
 
     if (!feasibility.canProceed) {
@@ -197,12 +232,18 @@ export function SummaryAndNotionView({
 
     setAdjustingAction(action);
     try {
-      const result = await onAdjustSummary(action);
+      const result = await onAdjustSummary(
+        action,
+        trimmedInstruction || undefined,
+        resolvedTopic
+      );
       if (result.insufficientInfo) {
         setInsufficientWarning(
           result.warningMessage ??
             'Não há informações suficientes nos materiais para aumentar o resumo sem inventar conteúdo.'
         );
+      } else if (trimmedInstruction) {
+        setCustomInstruction('');
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Erro ao ajustar tamanho do resumo.');
@@ -229,7 +270,7 @@ export function SummaryAndNotionView({
 
   const handleDownloadPdf = () => {
     try {
-      const blob = generateSummaryPdfBlob(notebook, sources);
+      const blob = generateSummaryPdfBlob(notebook, sources, attachedImages);
       const filename = buildSummaryPdfFilename(notebook.title);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -256,11 +297,11 @@ export function SummaryAndNotionView({
       {/* Warm Sunlit Study Guide Sub-Navigation + Top-Right Actions */}
       <div className="card-3d rounded-2xl p-5 bg-gradient-to-r from-amber-50/75 via-[#fffdf8] to-teal-50/70 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="segmented-3d inline-flex items-center p-1 rounded-xl gap-1">
+          <div className="segmented-3d flex flex-wrap max-w-full items-center p-1 rounded-xl gap-1">
             <button
               type="button"
               onClick={() => setViewMode('guide')}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap ${
                 viewMode === 'guide'
                   ? 'bg-white text-teal-900 shadow-xs'
                   : 'text-slate-700 hover:text-slate-900'
@@ -271,7 +312,7 @@ export function SummaryAndNotionView({
             <button
               type="button"
               onClick={() => setViewMode('highlights')}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap ${
                 viewMode === 'highlights'
                   ? 'bg-white text-orange-800 shadow-xs'
                   : 'text-slate-700 hover:text-slate-900'
@@ -283,7 +324,7 @@ export function SummaryAndNotionView({
               <button
                 type="button"
                 onClick={onGoToPodcastTab}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg text-slate-700 hover:text-orange-700 hover:bg-white/70 transition-all whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-700 hover:text-orange-700 hover:bg-white/70 transition-all whitespace-nowrap"
               >
                 <Headphones className="w-3.5 h-3.5" aria-hidden="true" />
                 Podcast de revisão
@@ -291,7 +332,7 @@ export function SummaryAndNotionView({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleDownloadTxt}
@@ -301,6 +342,18 @@ export function SummaryAndNotionView({
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               {downloadedNotice === 'txt' ? 'Baixado (.txt)' : 'Baixar .txt'}
             </button>
+
+            {onShare && (
+              <button
+                type="button"
+                onClick={onShare}
+                aria-label="Compartilhar resumo, flashcards e teste deste kit"
+                className="btn-3d-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0"
+              >
+                <Share2 className="w-3.5 h-3.5 text-orange-600" aria-hidden="true" />
+                Compartilhar
+              </button>
+            )}
 
             <button
               type="button"
@@ -423,36 +476,108 @@ export function SummaryAndNotionView({
         </div>
       )}
 
+      {(isGenerating || adjustingAction !== null) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="p-3.5 rounded-2xl bg-sky-50 border border-sky-300 text-sky-950 text-xs font-semibold flex items-center gap-3 shadow-xs"
+        >
+          <RefreshCw className="w-4 h-4 text-sky-700 animate-spin shrink-0" aria-hidden="true" />
+          <span>
+            {isGenerating
+              ? 'Atualizando e reorganizando todo o resumo a partir dos materiais conectados...'
+              : adjustingAction === 'expand'
+              ? 'Atualizando resumo: ampliando gradualmente detalhes, experimentos e tópicos do material...'
+              : 'Atualizando resumo: condensando gradualmente mantendo todos os temas principais...'}
+          </span>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <div className="xl:col-span-2 space-y-6">
           {viewMode === 'guide' ? (
             <article className="card-3d rounded-2xl p-6 sm:p-8 space-y-5">
               {notebook.summaryMarkdown && onAdjustSummary && (
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-stone-200">
-                  <p className="text-xs font-semibold text-slate-600">
-                    Ajustar extensão e quantidade de tópicos deste resumo
+                <div className="space-y-3 pb-4 border-b border-stone-200">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-xs font-semibold text-slate-700">
+                      Reescreva os tópicos para explicar melhor ou resumir em poucas palavras (sem limite máximo)
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isGenerating || adjustingAction !== null}
+                        onClick={() => handleAdjustLength('condense')}
+                        className="btn-3d-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0 disabled:opacity-50"
+                      >
+                        <Minimize2 className="w-3.5 h-3.5 text-slate-700" aria-hidden="true" />
+                        {adjustingAction === 'condense'
+                          ? 'Resumindo...'
+                          : 'Resumir tópicos (poucas palavras)'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isGenerating || adjustingAction !== null}
+                        onClick={() => handleAdjustLength('expand')}
+                        className="btn-3d-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0 disabled:opacity-50"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        {adjustingAction === 'expand'
+                          ? 'Explicando melhor...'
+                          : 'Reescrever explicando melhor'}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    {summaryTopics.length > 0 && (
+                      <select
+                        value={targetTopic}
+                        onChange={(e) => setTargetTopic(e.target.value)}
+                        aria-label="Selecionar tópico específico para reescrever"
+                        className="well-3d sm:max-w-[230px] px-3 py-2 text-xs font-semibold text-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600"
+                      >
+                        <option value="">Todos os tópicos ({summaryTopics.length})</option>
+                        {summaryTopics.map((topic) => (
+                          <option key={topic} value={topic}>
+                            {topic}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <input
+                      type="text"
+                      value={customInstruction}
+                      onChange={(e) => setCustomInstruction(e.target.value)}
+                      placeholder="Opcional: peça exatamente o que ajustar (ex: dar exemplos clínicos nesse tópico, ou resumir em 2 linhas)..."
+                      aria-label="Instrução opcional para aumentar ou diminuir o resumo"
+                      className="well-3d flex-1 px-3 py-2 text-xs text-slate-900 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {attachedImages.length > 0 && (
+                <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200/80 space-y-2.5">
+                  <p className="text-xs font-bold text-slate-800">
+                    Imagens, quadros e esquemas conectados ({attachedImages.length})
                   </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isGenerating || adjustingAction !== null}
-                      onClick={() => handleAdjustLength('condense')}
-                      className="btn-3d-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0 disabled:opacity-50"
-                    >
-                      <Minimize2 className="w-3.5 h-3.5 text-slate-700" aria-hidden="true" />
-                      {adjustingAction === 'condense' ? 'Diminuindo...' : 'Diminuir resumo'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isGenerating || adjustingAction !== null}
-                      onClick={() => handleAdjustLength('expand')}
-                      className="btn-3d-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0 disabled:opacity-50"
-                    >
-                      <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      {adjustingAction === 'expand'
-                        ? 'Aumentando tópicos...'
-                        : 'Aumentar resumo (+ tópicos)'}
-                    </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {attachedImages.map((img, i) => (
+                      <figure
+                        key={`${img.title}-${i}`}
+                        className="rounded-xl overflow-hidden bg-white border border-stone-200"
+                      >
+                        <img
+                          src={img.dataUrl}
+                          alt={img.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-40 object-contain bg-stone-50"
+                        />
+                        <figcaption className="px-3 py-1.5 text-[11px] font-semibold text-slate-700 truncate border-t border-stone-200">
+                          {img.title}
+                        </figcaption>
+                      </figure>
+                    ))}
                   </div>
                 </div>
               )}

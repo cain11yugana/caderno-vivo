@@ -59,16 +59,16 @@
         "summaryMarkdown": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 60000
+          "maxLength": 850000
         },
         "feynmanSummary": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 12000
+          "maxLength": 32000
         },
         "keyTakeaways": {
           "type": "array",
-          "description": "Up to 15 concise key takeaways."
+          "description": "Up to 25 concise key takeaways."
         },
         "notionExportedAt": {
           "type": "string",
@@ -115,7 +115,7 @@
         "content": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 180000
+          "maxLength": 850000
         },
         "wordCount": {
           "type": "integer"
