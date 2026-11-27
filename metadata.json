@@ -1,0 +1,6 @@
+{
+  "name": "Caderno Vivo",
+  "description": "Plataforma de aprendizado ativo com resumos de PDFs e slides, questionários adaptativos, mapas mentais inteligentes, podcasts em MP3, repetição espaçada, progressão circular por matéria e integração com Google Calendar.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

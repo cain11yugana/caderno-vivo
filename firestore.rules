@@ -1,0 +1,308 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function parentNotebookExists(userId, notebookId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'preferredSessionMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'preferredSessionMinutes', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.preferredSessionMinutes is int && data.preferredSessionMinutes >= 10 && data.preferredSessionMinutes <= 180
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotebook(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'subject', 'summaryMarkdown', 'feynmanSummary', 'keyTakeaways', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'subject', 'summaryMarkdown', 'feynmanSummary', 'keyTakeaways', 'notionExportedAt', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.summaryMarkdown is string && data.summaryMarkdown.size() <= 60000
+        && data.feynmanSummary is string && data.feynmanSummary.size() <= 12000
+        && data.keyTakeaways is list && data.keyTakeaways.size() <= 15
+        && (data.keyTakeaways.size() == 0 || data.keyTakeaways[0] is string)
+        && (!('notionExportedAt' in data) || (data.notionExportedAt is string && data.notionExportedAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSource(data, userId, notebookId) {
+      return data.keys().hasAll(['ownerId', 'notebookId', 'title', 'sourceType', 'content', 'wordCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'notebookId', 'title', 'sourceType', 'content', 'wordCount', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && data.notebookId == notebookId
+        && isValidId(data.ownerId)
+        && isValidId(data.notebookId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.sourceType in ['pdf', 'slides', 'text', 'markdown', 'image', 'audio']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 180000
+        && data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 500000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuiz(data, userId, notebookId) {
+      return data.keys().hasAll(['ownerId', 'notebookId', 'title', 'difficulty', 'questions', 'lastScore', 'totalQuestions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'notebookId', 'title', 'difficulty', 'questions', 'lastScore', 'totalQuestions', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && data.notebookId == notebookId
+        && isValidId(data.ownerId)
+        && isValidId(data.notebookId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.difficulty in ['basico', 'intermediario', 'avancado']
+        && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 20
+        && data.questions[0] is map
+        && data.lastScore is int && data.lastScore >= -1 && data.lastScore <= 20
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFlashcard(data, userId, notebookId) {
+      return data.keys().hasAll(['ownerId', 'notebookId', 'front', 'back', 'easeFactor', 'intervalDays', 'repetitions', 'nextReviewIso', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'notebookId', 'front', 'back', 'easeFactor', 'intervalDays', 'repetitions', 'nextReviewIso', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && data.notebookId == notebookId
+        && isValidId(data.ownerId)
+        && isValidId(data.notebookId)
+        && data.front is string && data.front.size() >= 1 && data.front.size() <= 600
+        && data.back is string && data.back.size() >= 1 && data.back.size() <= 2000
+        && data.easeFactor is number && data.easeFactor >= 1.3 && data.easeFactor <= 4.0
+        && data.intervalDays is int && data.intervalDays >= 0 && data.intervalDays <= 3650
+        && data.repetitions is int && data.repetitions >= 0 && data.repetitions <= 1000
+        && data.nextReviewIso is string && data.nextReviewIso.size() >= 1 && data.nextReviewIso.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMindMap(data, userId, notebookId) {
+      return data.keys().hasAll(['ownerId', 'notebookId', 'rootTitle', 'nodes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'notebookId', 'rootTitle', 'nodes', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && data.notebookId == notebookId
+        && isValidId(data.ownerId)
+        && isValidId(data.notebookId)
+        && data.rootTitle is string && data.rootTitle.size() >= 1 && data.rootTitle.size() <= 160
+        && data.nodes is list && data.nodes.size() >= 1 && data.nodes.size() <= 40
+        && data.nodes[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPodcast(data, userId, notebookId) {
+      return data.keys().hasAll(['ownerId', 'notebookId', 'title', 'durationSeconds', 'scriptLines', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'notebookId', 'title', 'durationSeconds', 'scriptLines', 'format', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && data.notebookId == notebookId
+        && isValidId(data.ownerId)
+        && isValidId(data.notebookId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 3600
+        && data.scriptLines is list && data.scriptLines.size() >= 1 && data.scriptLines.size() <= 40
+        && data.scriptLines[0] is map
+        && (!('format' in data) || data.format in ['deep_dive', 'brief', 'critique', 'debate'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data, userId, notebookId) {
+      return data.keys().hasAll(['ownerId', 'notebookId', 'title', 'startIso', 'endIso', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'notebookId', 'title', 'startIso', 'endIso', 'calendarEventId', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && data.notebookId == notebookId
+        && isValidId(data.ownerId)
+        && isValidId(data.notebookId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.startIso is string && data.startIso.size() >= 1 && data.startIso.size() <= 64
+        && data.endIso is string && data.endIso.size() >= 1 && data.endIso.size() <= 64
+        && (!('calendarEventId' in data) || (data.calendarEventId is string && data.calendarEventId.size() <= 200))
+        && data.status in ['planned', 'synced', 'completed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId) && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredSessionMinutes', 'updatedAt']);
+
+      match /notebooks/{notebookId} {
+        allow get: if isValidId(userId) && isValidId(notebookId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(notebookId) && isVerifiedOwner(userId)
+          && isValidNotebook(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(notebookId) && isVerifiedOwner(userId)
+          && isValidNotebook(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['summaryMarkdown', 'feynmanSummary', 'keyTakeaways', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['notionExportedAt', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(notebookId) && isVerifiedOwner(userId);
+
+        match /sources/{sourceId} {
+          allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(sourceId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(notebookId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(notebookId) && isValidId(sourceId) && isVerifiedOwner(userId)
+            && isValidSource(incoming(), userId, notebookId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentNotebookExists(userId, notebookId);
+          allow update: if isValidId(userId) && isValidId(notebookId) && isValidId(sourceId) && isVerifiedOwner(userId)
+            && isValidSource(incoming(), userId, notebookId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().notebookId == existing().notebookId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'wordCount', 'updatedAt']);
+          allow delete: if isValidId(userId) && isValidId(notebookId) && isValidId(sourceId) && isVerifiedOwner(userId);
+        }
+
+        match /quizzes/{quizId} {
+          allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(quizId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(notebookId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(notebookId) && isValidId(quizId) && isVerifiedOwner(userId)
+            && isValidQuiz(incoming(), userId, notebookId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentNotebookExists(userId, notebookId);
+          allow update: if isValidId(userId) && isValidId(notebookId) && isValidId(quizId) && isVerifiedOwner(userId)
+            && isValidQuiz(incoming(), userId, notebookId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().notebookId == existing().notebookId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastScore', 'updatedAt']);
+          allow delete: if isValidId(userId) && isValidId(notebookId) && isValidId(quizId) && isVerifiedOwner(userId);
+        }
+
+        match /flashcards/{cardId} {
+          allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(cardId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(notebookId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(notebookId) && isValidId(cardId) && isVerifiedOwner(userId)
+            && isValidFlashcard(incoming(), userId, notebookId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentNotebookExists(userId, notebookId);
+          allow update: if isValidId(userId) && isValidId(notebookId) && isValidId(cardId) && isVerifiedOwner(userId)
+            && isValidFlashcard(incoming(), userId, notebookId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().notebookId == existing().notebookId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['easeFactor', 'intervalDays', 'repetitions', 'nextReviewIso', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['front', 'back', 'updatedAt'])
+            );
+          allow delete: if isValidId(userId) && isValidId(notebookId) && isValidId(cardId) && isVerifiedOwner(userId);
+        }
+
+        match /mindmaps/{mapId} {
+          allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(mapId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(notebookId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(notebookId) && isValidId(mapId) && isVerifiedOwner(userId)
+            && isValidMindMap(incoming(), userId, notebookId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentNotebookExists(userId, notebookId);
+          allow update: if isValidId(userId) && isValidId(notebookId) && isValidId(mapId) && isVerifiedOwner(userId)
+            && isValidMindMap(incoming(), userId, notebookId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().notebookId == existing().notebookId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['rootTitle', 'nodes', 'updatedAt']);
+          allow delete: if isValidId(userId) && isValidId(notebookId) && isValidId(mapId) && isVerifiedOwner(userId);
+        }
+
+        match /podcasts/{podcastId} {
+          allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(podcastId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(notebookId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(notebookId) && isValidId(podcastId) && isVerifiedOwner(userId)
+            && isValidPodcast(incoming(), userId, notebookId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentNotebookExists(userId, notebookId);
+          allow update: if isValidId(userId) && isValidId(notebookId) && isValidId(podcastId) && isVerifiedOwner(userId)
+            && isValidPodcast(incoming(), userId, notebookId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().notebookId == existing().notebookId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'durationSeconds', 'scriptLines', 'format', 'updatedAt']);
+          allow delete: if isValidId(userId) && isValidId(notebookId) && isValidId(podcastId) && isVerifiedOwner(userId);
+        }
+
+        match /reviews/{reviewId} {
+          allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(reviewId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(notebookId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(notebookId) && isValidId(reviewId) && isVerifiedOwner(userId)
+            && isValidReview(incoming(), userId, notebookId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentNotebookExists(userId, notebookId);
+          allow update: if isValidId(userId) && isValidId(notebookId) && isValidId(reviewId) && isVerifiedOwner(userId)
+            && existing().status != 'completed'
+            && isValidReview(incoming(), userId, notebookId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().notebookId == existing().notebookId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['calendarEventId', 'status', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['startIso', 'endIso', 'status', 'updatedAt'])
+            );
+          allow delete: if isValidId(userId) && isValidId(notebookId) && isValidId(reviewId) && isVerifiedOwner(userId);
+        }
+      }
+    }
+  }
+}

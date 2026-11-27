@@ -1,0 +1,402 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated learner profile and study preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "preferredSessionMinutes": {
+          "type": "integer",
+          "description": "Preferred duration in minutes for scheduled study sessions."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["ownerId", "displayName", "preferredSessionMinutes", "createdAt", "updatedAt"]
+    },
+    "Notebook": {
+      "title": "Notebook",
+      "description": "A study notebook containing ingested materials, summaries, quizzes, mind maps, podcasts, and review schedules.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "summaryMarkdown": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60000
+        },
+        "feynmanSummary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 12000
+        },
+        "keyTakeaways": {
+          "type": "array",
+          "description": "Up to 15 concise key takeaways."
+        },
+        "notionExportedAt": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "subject", "summaryMarkdown", "feynmanSummary", "keyTakeaways", "createdAt", "updatedAt"]
+    },
+    "StudySource": {
+      "title": "StudySource",
+      "description": "An uploaded or pasted PDF, slide deck, or text study source.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notebookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["pdf", "slides", "text", "markdown", "image", "audio"]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180000
+        },
+        "wordCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "notebookId", "title", "sourceType", "content", "wordCount", "createdAt", "updatedAt"]
+    },
+    "QuizSet": {
+      "title": "QuizSet",
+      "description": "A generated adaptive quiz and latest learner score.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notebookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["basico", "intermediario", "avancado"]
+        },
+        "questions": {
+          "type": "array",
+          "description": "Up to 20 structured quiz question objects."
+        },
+        "lastScore": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "notebookId", "title", "difficulty", "questions", "lastScore", "totalQuestions", "createdAt", "updatedAt"]
+    },
+    "Flashcard": {
+      "title": "Flashcard",
+      "description": "A spaced-repetition active recall card using SM-2 scheduling.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notebookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "front": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "back": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "easeFactor": {
+          "type": "number"
+        },
+        "intervalDays": {
+          "type": "integer"
+        },
+        "repetitions": {
+          "type": "integer"
+        },
+        "nextReviewIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "notebookId", "front", "back", "easeFactor", "intervalDays", "repetitions", "nextReviewIso", "createdAt", "updatedAt"]
+    },
+    "MindMap": {
+      "title": "MindMap",
+      "description": "An intelligent hierarchical mind map derived from notebook sources.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notebookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rootTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "nodes": {
+          "type": "array",
+          "description": "Bounded list of up to 40 mind map nodes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "notebookId", "rootTitle", "nodes", "createdAt", "updatedAt"]
+    },
+    "PodcastEpisode": {
+      "title": "PodcastEpisode",
+      "description": "Metadata and dialogue script for a generated educational podcast episode.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notebookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "scriptLines": {
+          "type": "array",
+          "description": "Up to 40 dialogue turns."
+        },
+        "format": {
+          "type": "string",
+          "enum": ["deep_dive", "brief", "critique", "debate"],
+          "description": "Audio overview presentation style."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "notebookId", "title", "durationSeconds", "scriptLines", "createdAt", "updatedAt"]
+    },
+    "ReviewSession": {
+      "title": "ReviewSession",
+      "description": "A planned or Google Calendar-synced study review block.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notebookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "startIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "endIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "calendarEventId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["planned", "synced", "completed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "notebookId", "title", "startIso", "endIso", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user study profile."
+    },
+    "/users/{userId}/notebooks/{notebookId}": {
+      "schema": { "$ref": "#/entities/Notebook" },
+      "description": "User's study notebooks synchronized across devices."
+    },
+    "/users/{userId}/notebooks/{notebookId}/sources/{sourceId}": {
+      "schema": { "$ref": "#/entities/StudySource" },
+      "description": "Ingested PDFs, slide decks, and pasted notes for a notebook."
+    },
+    "/users/{userId}/notebooks/{notebookId}/quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/QuizSet" },
+      "description": "Adaptive quizzes generated from notebook sources."
+    },
+    "/users/{userId}/notebooks/{notebookId}/flashcards/{cardId}": {
+      "schema": { "$ref": "#/entities/Flashcard" },
+      "description": "SM-2 active recall flashcards for a notebook."
+    },
+    "/users/{userId}/notebooks/{notebookId}/mindmaps/{mapId}": {
+      "schema": { "$ref": "#/entities/MindMap" },
+      "description": "Smart mind maps generated for a notebook."
+    },
+    "/users/{userId}/notebooks/{notebookId}/podcasts/{podcastId}": {
+      "schema": { "$ref": "#/entities/PodcastEpisode" },
+      "description": "Podcast dialogue scripts and metadata for a notebook."
+    },
+    "/users/{userId}/notebooks/{notebookId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ReviewSession" },
+      "description": "Optimized review schedule and Google Calendar sync records."
+    }
+  }
+}
