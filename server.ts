@@ -22,6 +22,7 @@ import {
   normalizeAudioMimeType,
   resolveVoicePreset,
 } from './src/utils/podcastPlayer.ts';
+import { boxFromGeminiNormalized } from './src/utils/imageRepasso.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1872,6 +1873,138 @@ ${sourcesText && summaryMarkdown ? `\n\nResumo Estruturado:\n${summaryMarkdown}`
       });
     } catch (err) {
       res.status(500).json({ error: formatGeminiError(err, 'Erro ao montar plano de prova.') });
+    }
+  });
+
+  app.post('/api/study/image-repasso', async (req: Request, res: Response) => {
+    try {
+      const title = safeTrimText(req.body?.title, 160) || 'Lâmina / Imagem';
+      const subject = safeTrimText(req.body?.subject, 100) || 'Ciências Biológicas';
+      const imageDataUrl = safeString(req.body?.imageDataUrl);
+      const sourcesText = safeTrimText(req.body?.sourcesText, 40000);
+
+      const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/i);
+      if (!match) {
+        res.status(400).json({ error: 'Envie uma imagem válida (PNG, JPG ou WEBP) para o repasso.' });
+        return;
+      }
+
+      const rawMime = match[1].toLowerCase();
+      const imageMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+      const base64Data = match[2];
+
+      const ai = getGeminiClient();
+      const response = await generateWithFallback(ai, {
+        contents: {
+          parts: [
+            { inlineData: { mimeType: imageMime, data: base64Data } },
+            {
+              text: `Você é um monitor de laboratório prático (${subject}) preparando um repasso por imagem para "${title}" (ex.: laminário de histologia, anatomia animal ou atlas ilustrado).
+
+Analise esta imagem com atenção:
+1. Se a imagem contiver rótulos escritos, nomes de estruturas, setas ou legendas com respostas visíveis, localize CADA rótulo/resposta para que o sistema possa ocultá-lo com uma tarja (box_2d: [ymin, xmin, ymax, xmax] em escala normalizada de 0 a 1000 cobrindo exatamente o texto da resposta na imagem).
+2. Se a imagem não tiver texto escrito mas mostrar estruturas anatômicas/histológicas distintas identificáveis no contexto do material, localize até 8 estruturas principais com suas coordenadas [ymin, xmin, ymax, xmax] (0 a 1000).
+3. Para cada ponto (máximo 12), forneça:
+   - "answer": o nome exato da estrutura/rótulo (curto e objetivo, em português);
+   - "hint": uma dica breve (ex.: função, coloração ou posição anatômica);
+   - "distractors": exatamente 4 alternativas plausíveis porém incorretas, coerentes com a matéria "${subject}" e preferencialmente extraídas do mesmo conjunto de materiais abaixo.
+4. REGRA DE HONESTIDADE: Se a imagem estiver borrada, vazia ou não tiver estruturas/rótulos identificáveis com segurança, defina "insufficientInfo": true e explique em "warningMessage".
+
+Conjunto de materiais do caderno (para alinhar vocabulário e criar distratores):
+${sourcesText || 'Sem texto complementar; baseie-se apenas no que está visível na imagem.'}`,
+            },
+          ],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              insufficientInfo: { type: Type.BOOLEAN },
+              warningMessage: { type: Type.STRING },
+              spots: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    answer: { type: Type.STRING },
+                    hint: { type: Type.STRING },
+                    ymin: { type: Type.INTEGER },
+                    xmin: { type: Type.INTEGER },
+                    ymax: { type: Type.INTEGER },
+                    xmax: { type: Type.INTEGER },
+                    distractors: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                  },
+                  required: ['answer', 'hint', 'ymin', 'xmin', 'ymax', 'xmax', 'distractors'],
+                },
+              },
+            },
+            required: ['insufficientInfo', 'warningMessage', 'spots'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(extractJsonText(response.text, '{}'));
+      if (parsed.insufficientInfo) {
+        res.json({
+          insufficientInfo: true,
+          warningMessage:
+            safeTrimText(parsed.warningMessage, 400) ||
+            'Não foi possível identificar rótulos ou estruturas nítidas nesta imagem. Você pode marcar as tarjas manualmente clicando ou arrastando sobre a imagem.',
+          spots: [],
+        });
+        return;
+      }
+
+      const rawSpots = Array.isArray(parsed.spots) ? parsed.spots : [];
+      const spots = rawSpots
+        .slice(0, 12)
+        .map((item: Record<string, unknown>, idx: number) => {
+          const answer = safeTrimText(item.answer, 90);
+          if (!answer) return null;
+          const ymin = Number(item.ymin) || 0;
+          const xmin = Number(item.xmin) || 0;
+          const ymax = Number(item.ymax) || ymin + 70;
+          const xmax = Number(item.xmax) || xmin + 180;
+          const box = boxFromGeminiNormalized(ymin, xmin, ymax, xmax);
+          const distractors = Array.isArray(item.distractors)
+            ? item.distractors
+                .map((d) => safeTrimText(d, 90))
+                .filter((d) => Boolean(d) && d.toLowerCase() !== answer.toLowerCase())
+                .slice(0, 4)
+            : [];
+          return {
+            id: `spot-ai-${Date.now()}-${idx}`,
+            ...box,
+            answer,
+            hint: safeTrimText(item.hint, 160),
+            distractors,
+          };
+        })
+        .filter(Boolean);
+
+      if (spots.length === 0) {
+        res.json({
+          insufficientInfo: true,
+          warningMessage:
+            'Nenhum rótulo automático encontrado. Arraste sobre a imagem para criar suas próprias tarjas de ocultação.',
+          spots: [],
+        });
+        return;
+      }
+
+      res.json({
+        insufficientInfo: false,
+        warningMessage: '',
+        spots,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: formatGeminiError(err, 'Erro ao detectar rótulos e estruturas na imagem.'),
+      });
     }
   });
 

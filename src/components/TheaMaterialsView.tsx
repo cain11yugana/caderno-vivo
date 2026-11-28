@@ -10,6 +10,7 @@ import {
   Plus,
   Presentation,
   RefreshCw,
+  ScanSearch,
   Send,
   Share2,
   Trash2,
@@ -32,6 +33,7 @@ interface TheaMaterialsViewProps {
   sources: StudySource[];
   sourceImages?: Record<string, string>;
   onStartStudying: () => void;
+  onOpenImageRepasso?: () => void;
   onShare?: () => void;
   onAddSource: (payload: {
     title: string;
@@ -56,6 +58,7 @@ export function TheaMaterialsView({
   sources,
   sourceImages = {},
   onStartStudying,
+  onOpenImageRepasso,
   onShare,
   onAddSource,
   onDeleteSource,
@@ -205,6 +208,16 @@ export function TheaMaterialsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {onOpenImageRepasso && (
+              <button
+                type="button"
+                onClick={onOpenImageRepasso}
+                className="btn-3d-secondary inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold rounded-xl whitespace-nowrap shrink-0"
+              >
+                <ScanSearch className="w-4 h-4 text-teal-700" aria-hidden="true" />
+                Repasso por Imagem
+              </button>
+            )}
             {onShare && (
               <button
                 type="button"

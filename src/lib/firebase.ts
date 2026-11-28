@@ -1,9 +1,14 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
+  indexedDBLocalPersistence,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -12,19 +17,48 @@ import {
   enableNetwork,
   getDocFromServer,
   initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  detectMobileAuthEnvironment,
+  extractAuthErrorCode,
+  shouldAttemptRedirectFallback,
+} from '../utils/mobileAuth';
 
 // Primary Firebase app bound to firebase-applet-config.json (provisioned Firestore + Cloud Sync Auth)
 const syncApp = initializeApp(firebaseConfig);
 export const syncAuth = getAuth(syncApp);
-export const db = initializeFirestore(
-  syncApp,
-  {
-    experimentalForceLongPolling: true,
-  },
-  firebaseConfig.firestoreDatabaseId
+
+void setPersistence(syncAuth, indexedDBLocalPersistence).catch(() =>
+  setPersistence(syncAuth, browserLocalPersistence).catch(() => undefined)
 );
+
+function createFirestoreDb() {
+  try {
+    return initializeFirestore(
+      syncApp,
+      {
+        experimentalForceLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return initializeFirestore(
+      syncApp,
+      {
+        experimentalForceLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  }
+}
+
+export const db = createFirestoreDb();
 
 // Isolated secondary app instance for Google Calendar Workspace OAuth (prevents disconnecting syncAuth on Calendar logout)
 const calendarApp = initializeApp(firebaseConfig, 'calendar-oauth');
@@ -36,8 +70,10 @@ export const CALENDAR_SCOPES = [
 ];
 
 const syncGoogleProvider = new GoogleAuthProvider();
+syncGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 
 const calendarGoogleProvider = new GoogleAuthProvider();
+calendarGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 for (const scope of CALENDAR_SCOPES) {
   calendarGoogleProvider.addScope(scope);
 }
@@ -87,6 +123,33 @@ export async function testFirestoreConnection(): Promise<void> {
 
 void testFirestoreConnection();
 
+export async function consumePendingCloudRedirect(): Promise<User | null> {
+  try {
+    const result = await getRedirectResult(syncAuth);
+    return result?.user ?? null;
+  } catch (err) {
+    throw err;
+  }
+}
+
+export async function consumePendingCalendarRedirect(): Promise<{
+  user: User;
+  accessToken: string;
+} | null> {
+  try {
+    const result = await getRedirectResult(calendarAuth);
+    if (!result) return null;
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedCalendarAccessToken = credential.accessToken;
+      return { user: result.user, accessToken: cachedCalendarAccessToken };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function subscribeSyncAuth(callback: (user: User | null) => void): () => void {
   return onAuthStateChanged(syncAuth, callback);
 }
@@ -107,9 +170,33 @@ export function subscribeCalendarAuth(
   });
 }
 
-export async function signInForCloudSync(): Promise<User> {
-  const result = await signInWithPopup(syncAuth, syncGoogleProvider);
-  return result.user;
+export async function signInForCloudSync(options?: {
+  preferRedirect?: boolean;
+}): Promise<User | null> {
+  const env = detectMobileAuthEnvironment();
+
+  if (env.isInAppWebView) {
+    const webviewErr = new Error('auth/disallowed-useragent') as Error & { code: string };
+    webviewErr.code = 'auth/disallowed-useragent';
+    throw webviewErr;
+  }
+
+  if (options?.preferRedirect && !env.isEmbeddedIframe) {
+    await signInWithRedirect(syncAuth, syncGoogleProvider);
+    return null;
+  }
+
+  try {
+    const result = await signInWithPopup(syncAuth, syncGoogleProvider);
+    return result.user;
+  } catch (err) {
+    const code = extractAuthErrorCode(err);
+    if (shouldAttemptRedirectFallback(code, env)) {
+      await signInWithRedirect(syncAuth, syncGoogleProvider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function signOutCloudSync(): Promise<void> {
@@ -117,6 +204,13 @@ export async function signOutCloudSync(): Promise<void> {
 }
 
 export async function connectGoogleCalendar(): Promise<{ user: User; accessToken: string }> {
+  const env = detectMobileAuthEnvironment();
+  if (env.isInAppWebView) {
+    const webviewErr = new Error('auth/disallowed-useragent') as Error & { code: string };
+    webviewErr.code = 'auth/disallowed-useragent';
+    throw webviewErr;
+  }
+
   try {
     isSigningInCalendar = true;
     const result = await signInWithPopup(calendarAuth, calendarGoogleProvider);
@@ -126,6 +220,13 @@ export async function connectGoogleCalendar(): Promise<{ user: User; accessToken
     }
     cachedCalendarAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedCalendarAccessToken };
+  } catch (err) {
+    const code = extractAuthErrorCode(err);
+    if (shouldAttemptRedirectFallback(code, env)) {
+      await signInWithRedirect(calendarAuth, calendarGoogleProvider);
+      throw new Error('Redirecionando para autorizar o Google Calendar no celular...');
+    }
+    throw err;
   } finally {
     isSigningInCalendar = false;
   }

@@ -10,8 +10,11 @@ import {
   Home,
   Layers,
   ListChecks,
+  LogOut,
+  Mail,
   Music2,
   NotebookPen,
+  ScanSearch,
   X,
   Zap,
 } from 'lucide-react';
@@ -26,6 +29,7 @@ export type TheaWorkspaceTab =
   | 'quiz'
   | 'notes'
   | 'notebook_org'
+  | 'image_repasso'
   | 'podcast'
   | 'music'
   | 'calendar';
@@ -41,6 +45,12 @@ interface TheaLeftRailProps {
   quickFireDueCount?: number;
   quickFireDoneToday?: boolean;
   onOpenQuickFire?: () => void;
+  syncUserEmail?: string | null;
+  syncUserName?: string | null;
+  isSigningIn?: boolean;
+  onSignInGoogle?: () => void;
+  onSignInGoogleRedirect?: () => void;
+  onSignOutGoogle?: () => void;
 }
 
 const PRIMARY_ITEMS: Array<{
@@ -125,6 +135,14 @@ const EXTRA_TOOLS: Array<{
     requiresNotebook: true,
   },
   {
+    id: 'image_repasso',
+    label: 'Repasso por Imagem',
+    icon: ScanSearch,
+    activeIconClass: 'text-amber-300',
+    activeBgClass: 'bg-amber-400/18 text-white border-amber-400/40',
+    requiresNotebook: true,
+  },
+  {
     id: 'podcast',
     label: 'Podcast MP3',
     icon: Headphones,
@@ -160,6 +178,12 @@ export function TheaLeftRail({
   quickFireDueCount = 0,
   quickFireDoneToday = false,
   onOpenQuickFire,
+  syncUserEmail,
+  syncUserName,
+  isSigningIn = false,
+  onSignInGoogle,
+  onSignInGoogleRedirect,
+  onSignOutGoogle,
 }: TheaLeftRailProps) {
   const renderNavItem = (item: {
     id: TheaWorkspaceTab;
@@ -268,6 +292,63 @@ export function TheaLeftRail({
           )}
         </div>
       </nav>
+
+      {/* Gmail / Google Cloud Sync Footer (Desktop Sidebar & Mobile Drawer) */}
+      {(onSignInGoogle || syncUserEmail) && (
+        <div className="p-3 border-t border-white/10 bg-[#111b2b]/80 space-y-2">
+          {syncUserEmail ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-white/8 border border-white/12 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold text-emerald-300 truncate">
+                  {syncUserName || 'Conta Gmail conectada'}
+                </p>
+                <p className="text-[11px] text-slate-300 truncate">{syncUserEmail}</p>
+              </div>
+              {onSignOutGoogle && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSignOutGoogle();
+                    onCloseMobile();
+                  }}
+                  aria-label="Sair da conta Gmail"
+                  className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 shrink-0"
+                >
+                  <LogOut className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                disabled={isSigningIn}
+                onClick={() => {
+                  onSignInGoogle?.();
+                  onCloseMobile();
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl bg-white text-slate-900 hover:bg-stone-100 transition-colors disabled:opacity-60"
+              >
+                <Mail className="w-3.5 h-3.5 text-rose-600 shrink-0" aria-hidden="true" />
+                {isSigningIn ? 'Conectando Gmail...' : 'Entrar com Gmail'}
+              </button>
+              {onSignInGoogleRedirect && (
+                <button
+                  type="button"
+                  disabled={isSigningIn}
+                  onClick={() => {
+                    onSignInGoogleRedirect();
+                    onCloseMobile();
+                  }}
+                  className="w-full text-center text-[11px] font-medium text-slate-300 hover:text-white underline-offset-2 hover:underline py-0.5 disabled:opacity-50"
+                >
+                  Celular bloqueou pop-up? Entrar direto
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 

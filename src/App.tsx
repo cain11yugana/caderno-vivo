@@ -25,9 +25,14 @@ import { TheaHomeDashboard } from './components/TheaHomeDashboard';
 import { TheaMaterialsView } from './components/TheaMaterialsView';
 import { QuickFireFlashcardPopup } from './components/QuickFireFlashcardPopup';
 import { ShareContentModal } from './components/ShareContentModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { ImageRepassoView } from './components/ImageRepassoView';
 import type { LevelUpEvent } from './components/SubjectLevelCard';
 import {
   connectGoogleCalendar,
+  consumePendingCalendarRedirect,
+  consumePendingCloudRedirect,
   disconnectGoogleCalendar,
   signInForCloudSync,
   signOutCloudSync,
@@ -99,12 +104,21 @@ import {
   saveSourceImageLocally,
 } from './utils/sourceImageStorage';
 import {
+  clearCloudSnapshotFromIndexedDb,
+  loadCloudSnapshotFromIndexedDb,
   loadFullBundlesFromIndexedDb,
+  saveCloudSnapshotToIndexedDb,
   saveFullBundlesToIndexedDb,
 } from './utils/unlimitedStore';
+import { buildCachedCloudSnapshot } from './utils/pwaState';
 import type { SharedKitPayload } from './utils/shareContent';
 import { calculateNextSm2Review, type ReviewSlotSuggestion, type Sm2Rating } from './utils/spacedRepetition';
 import { buildTheaSourceDocument } from './utils/theaStudyKit';
+import {
+  detectMobileAuthEnvironment,
+  formatMobileAuthError,
+  type MobileAuthFeedback,
+} from './utils/mobileAuth';
 
 const LOCAL_STORAGE_KEY = 'caderno_vivo_bundles_v2';
 
@@ -136,7 +150,9 @@ function CadernoVivoWorkspace() {
 
   // Cloud Real-Time Sync State (Firebase Auth + Firestore)
   const [syncUser, setSyncUser] = useState<User | null>(null);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authFeedback, setAuthFeedback] = useState<MobileAuthFeedback | null>(null);
+  const [isSigningInCloud, setIsSigningInCloud] = useState(false);
+  const [copiedAuthUrl, setCopiedAuthUrl] = useState(false);
   const [globalUpdateMessage, setGlobalUpdateMessage] = useState<string | null>(null);
   const [cloudNotebooks, setCloudNotebooks] = useState<StudyNotebook[]>([]);
   const [cloudSources, setCloudSources] = useState<StudySource[]>([]);
@@ -281,14 +297,17 @@ function CadernoVivoWorkspace() {
         try {
           await ensureUserProfile(user.uid, user.displayName || user.email || 'Estudante');
         } catch (err) {
-          setAuthError(
-            err instanceof Error ? err.message : 'Erro ao inicializar perfil sincronizado.'
-          );
+          setAuthFeedback(formatMobileAuthError(err, detectMobileAuthEnvironment()));
         }
       } else {
         setCloudNotebooks([]);
       }
     });
+
+    void consumePendingCloudRedirect().catch((err) => {
+      setAuthFeedback(formatMobileAuthError(err, detectMobileAuthEnvironment()));
+    });
+
     return unsub;
   }, []);
 
@@ -308,20 +327,53 @@ function CadernoVivoWorkspace() {
         setCalendarEvents([]);
       }
     );
+
+    void consumePendingCalendarRedirect().then(async (res) => {
+      if (res) {
+        setIsCalendarConnected(true);
+        try {
+          const events = await fetchUpcomingCalendarEvents(14);
+          setCalendarEvents(events);
+        } catch {
+          // handled on explicit refresh
+        }
+      }
+    });
+
     return unsub;
   }, []);
 
   useEffect(() => {
     if (!syncUser) return;
-    setGlobalUpdateMessage('Atualizando e carregando seus cadernos sincronizados...');
+    let active = true;
+
+    // Hydrate cached cloud notebooks immediately from IndexedDB so loaded notebooks work offline
+    void loadCloudSnapshotFromIndexedDb(syncUser.uid).then((snapshot) => {
+      if (!active || !snapshot || snapshot.notebooks.length === 0) return;
+      setCloudNotebooks((prev) => (prev.length > 0 ? prev : snapshot.notebooks));
+      setCloudBundleCache((prev) => ({ ...snapshot.bundlesByNotebookId, ...prev }));
+      if (!activeNotebookId) {
+        setActiveNotebookId(snapshot.activeNotebookId ?? snapshot.notebooks[0].id);
+      }
+      if (!navigator.onLine) {
+        setGlobalUpdateMessage(null);
+      }
+    });
+
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      setGlobalUpdateMessage('Atualizando e carregando seus cadernos sincronizados...');
+    }
     const unsub = subscribeUserNotebooks(syncUser.uid, (items) => {
-      setCloudNotebooks(items);
+      if (items.length > 0 || navigator.onLine) {
+        setCloudNotebooks(items);
+      }
       setGlobalUpdateMessage(null);
       if (items.length > 0 && !items.some((n) => n.id === activeNotebookId)) {
         setActiveNotebookId(items[0].id);
       }
     });
     return () => {
+      active = false;
       setGlobalUpdateMessage(null);
       unsub();
     };
@@ -329,6 +381,14 @@ function CadernoVivoWorkspace() {
 
   useEffect(() => {
     if (!syncUser || !activeNotebookId) return;
+    const cached = cloudBundleCache[activeNotebookId];
+    setCloudSources(cached?.sources ?? []);
+    setCloudQuizzes(cached?.quizzes ?? []);
+    setCloudFlashcards(cached?.flashcards ?? []);
+    setCloudMindMaps(cached?.mindMap ? [cached.mindMap] : []);
+    setCloudPodcasts(cached?.podcasts ?? []);
+    setCloudReviews(cached?.reviews ?? []);
+
     const unsub = subscribeNotebookDetails(syncUser.uid, activeNotebookId, {
       onSources: setCloudSources,
       onQuizzes: setCloudQuizzes,
@@ -359,37 +419,55 @@ function CadernoVivoWorkspace() {
     return activeLocalBundle?.notebook ?? null;
   }, [isCloudMode, cloudNotebooks, activeNotebookId, activeLocalBundle]);
 
+  const [cloudBundleCache, setCloudBundleCache] = useState<
+    Record<string, Omit<NotebookBundle, 'notebook'>>
+  >({});
+
+  const activeCachedCloud = activeNotebook ? cloudBundleCache[activeNotebook.id] : undefined;
+
   const sources = activeNotebook
     ? isCloudMode
-      ? cloudSources
+      ? cloudSources.length > 0
+        ? cloudSources
+        : activeCachedCloud?.sources ?? []
       : activeLocalBundle?.sources ?? []
     : [];
   const quizzes = activeNotebook
     ? isCloudMode
-      ? cloudQuizzes
+      ? cloudQuizzes.length > 0
+        ? cloudQuizzes
+        : activeCachedCloud?.quizzes ?? []
       : activeLocalBundle?.quizzes ?? []
     : [];
   const flashcards = activeNotebook
     ? isCloudMode
-      ? cloudFlashcards
+      ? cloudFlashcards.length > 0
+        ? cloudFlashcards
+        : activeCachedCloud?.flashcards ?? []
       : activeLocalBundle?.flashcards ?? []
     : [];
   const mindMap = activeNotebook
     ? isCloudMode
-      ? cloudMindMaps[0] ?? null
+      ? cloudMindMaps[0] ?? activeCachedCloud?.mindMap ?? null
       : activeLocalBundle?.mindMap ?? null
     : null;
   const podcasts = useMemo(() => {
     if (!activeNotebook) return [];
-    const rawList = isCloudMode ? cloudPodcasts : activeLocalBundle?.podcasts ?? [];
+    const rawList = isCloudMode
+      ? cloudPodcasts.length > 0
+        ? cloudPodcasts
+        : activeCachedCloud?.podcasts ?? []
+      : activeLocalBundle?.podcasts ?? [];
     return rawList.map((ep) => {
       const cached = audioCache[ep.id];
       return cached ? { ...ep, ...cached } : ep;
     });
-  }, [activeNotebook, isCloudMode, cloudPodcasts, activeLocalBundle, audioCache]);
+  }, [activeNotebook, isCloudMode, cloudPodcasts, activeCachedCloud, activeLocalBundle, audioCache]);
   const reviews = activeNotebook
     ? isCloudMode
-      ? cloudReviews
+      ? cloudReviews.length > 0
+        ? cloudReviews
+        : activeCachedCloud?.reviews ?? []
       : activeLocalBundle?.reviews ?? []
     : [];
 
@@ -406,10 +484,6 @@ function CadernoVivoWorkspace() {
     () => sources.map((s) => `--- ${s.title} (${s.sourceType}) ---\n${s.content}`).join('\n\n'),
     [sources]
   );
-
-  const [cloudBundleCache, setCloudBundleCache] = useState<
-    Record<string, Omit<NotebookBundle, 'notebook'>>
-  >({});
 
   useEffect(() => {
     if (!isCloudMode || !activeNotebookId) return;
@@ -434,6 +508,17 @@ function CadernoVivoWorkspace() {
     cloudPodcasts,
     cloudReviews,
   ]);
+
+  useEffect(() => {
+    if (!syncUser || cloudNotebooks.length === 0) return;
+    const snapshot = buildCachedCloudSnapshot({
+      uid: syncUser.uid,
+      notebooks: cloudNotebooks,
+      bundleMap: cloudBundleCache,
+      activeNotebookId,
+    });
+    void saveCloudSnapshotToIndexedDb(snapshot);
+  }, [syncUser?.uid, cloudNotebooks, cloudBundleCache, activeNotebookId]);
 
   const allBundles: NotebookBundle[] = useMemo(() => {
     if (!isCloudMode) {
@@ -561,17 +646,36 @@ function CadernoVivoWorkspace() {
     prevLevelsRef.current = nextMap;
   }, [subjectLevels]);
 
-  const handleSignInCloud = async () => {
-    setAuthError(null);
+  const handleSignInCloud = async (options?: { preferRedirect?: boolean }) => {
+    if (isSigningInCloud) return;
+    setAuthFeedback(null);
+    setCopiedAuthUrl(false);
+    setIsSigningInCloud(true);
     try {
-      await signInForCloudSync();
+      await signInForCloudSync(options);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Falha ao entrar com Google.');
+      setAuthFeedback(formatMobileAuthError(err, detectMobileAuthEnvironment()));
+    } finally {
+      setIsSigningInCloud(false);
+    }
+  };
+
+  const handleCopyAppUrlForBrowser = async () => {
+    if (typeof window === 'undefined') return;
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedAuthUrl(true);
+      window.setTimeout(() => setCopiedAuthUrl(false), 3000);
+    } catch {
+      setCopiedAuthUrl(false);
     }
   };
 
   const handleSignOutCloud = async () => {
+    const uid = syncUser?.uid;
     await signOutCloudSync();
+    setCloudBundleCache({});
+    void clearCloudSnapshotFromIndexedDb(uid);
   };
 
   const handleCreateNotebook = async (title: string, subject: string) => {
@@ -1607,7 +1711,8 @@ function CadernoVivoWorkspace() {
             })}
           </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton />
           {syncUser ? (
             <button
               type="button"
@@ -1619,8 +1724,10 @@ function CadernoVivoWorkspace() {
           ) : (
             <button
               type="button"
-              onClick={handleSignInCloud}
-              className="gsi-material-button"
+              disabled={isSigningInCloud}
+              onClick={() => void handleSignInCloud()}
+              aria-label="Entrar com Gmail / Conta Google"
+              className="gsi-material-button disabled:opacity-65"
             >
               <div className="gsi-material-button-state" />
               <div className="gsi-material-button-content-wrapper">
@@ -1632,8 +1739,12 @@ function CadernoVivoWorkspace() {
                     <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
                   </svg>
                 </div>
-                <span className="gsi-material-button-contents hidden lg:inline">Sincronizar com Google</span>
-                <span className="gsi-material-button-contents lg:hidden">Entrar</span>
+                <span className="gsi-material-button-contents hidden lg:inline">
+                  {isSigningInCloud ? 'Entrando...' : 'Sincronizar com Google'}
+                </span>
+                <span className="gsi-material-button-contents lg:hidden">
+                  {isSigningInCloud ? 'Entrando...' : 'Entrar Gmail'}
+                </span>
               </div>
             </button>
           )}
@@ -1657,12 +1768,54 @@ function CadernoVivoWorkspace() {
             setIsQuickFireDismissed(false);
             setIsQuickFireManualOpen(true);
           }}
+          syncUserEmail={syncUser?.email}
+          syncUserName={syncUser?.displayName}
+          isSigningIn={isSigningInCloud}
+          onSignInGoogle={() => void handleSignInCloud()}
+          onSignInGoogleRedirect={() => void handleSignInCloud({ preferRedirect: true })}
+          onSignOutGoogle={() => void handleSignOutCloud()}
         />
 
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full space-y-5">
-          {authError && (
-            <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
-              {authError}
+          <OfflineIndicator cachedNotebookCount={allBundles.length} />
+          {authFeedback && (
+            <div
+              role="alert"
+              className="p-3.5 text-xs text-rose-900 bg-rose-50 border border-rose-200 rounded-xl space-y-2.5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <span className="leading-relaxed font-medium">{authFeedback.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setAuthFeedback(null)}
+                  className="font-semibold text-rose-700 hover:text-rose-950 shrink-0 underline"
+                >
+                  Fechar
+                </button>
+              </div>
+              {(authFeedback.canTryRedirect || authFeedback.shouldOpenExternalBrowser) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {authFeedback.canTryRedirect && (
+                    <button
+                      type="button"
+                      disabled={isSigningInCloud}
+                      onClick={() => void handleSignInCloud({ preferRedirect: true })}
+                      className="btn-3d-primary px-3 py-1.5 text-xs font-semibold rounded-lg"
+                    >
+                      Entrar sem pop-up (Gmail)
+                    </button>
+                  )}
+                  {authFeedback.shouldOpenExternalBrowser && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyAppUrlForBrowser()}
+                      className="btn-3d-secondary px-3 py-1.5 text-xs font-semibold rounded-lg"
+                    >
+                      {copiedAuthUrl ? 'Link copiado! Cole no Chrome/Safari' : 'Copiar link para Chrome / Safari'}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1768,6 +1921,7 @@ function CadernoVivoWorkspace() {
                   sources={sources}
                   sourceImages={sourceImageCache}
                   onStartStudying={() => setActiveTab('smart')}
+                  onOpenImageRepasso={() => setActiveTab('image_repasso')}
                   onShare={() => setSharingNotebookId(activeNotebook.id)}
                   onAddSource={handleAddSource}
                   onDeleteSource={handleDeleteSource}
@@ -1828,6 +1982,16 @@ function CadernoVivoWorkspace() {
 
               {activeTab === 'notebook_org' && (
                 <NotebookOrganizationView notebook={activeNotebook} reviews={reviews} />
+              )}
+
+              {activeTab === 'image_repasso' && (
+                <ImageRepassoView
+                  notebook={activeNotebook}
+                  sources={sources}
+                  flashcards={flashcards}
+                  sourceImages={sourceImageCache}
+                  onAddSource={handleAddSource}
+                />
               )}
 
               {activeTab === 'podcast' && (
