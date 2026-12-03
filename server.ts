@@ -4,6 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type, createPartFromUri } from '@google/genai';
 import { encodeWavToMp3, estimateWavDurationSeconds } from './src/utils/audioMp3.ts';
@@ -22,7 +23,7 @@ import {
   normalizeAudioMimeType,
   resolveVoicePreset,
 } from './src/utils/podcastPlayer.ts';
-import { boxFromGeminiNormalized } from './src/utils/imageRepasso.ts';
+import { boxFromGeminiNormalized, padEraseBox } from './src/utils/imageRepasso.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -503,8 +504,20 @@ async function synthesizePodcastMp3(
 
 async function createApp() {
   const app = express();
-  app.use('/api/sources/extract-pdf', express.raw({ type: 'application/pdf', limit: '110mb' }));
-  app.use('/api/sources/extract-lecture', express.raw({ type: ['video/*', 'audio/*'], limit: '110mb' }));
+  app.use(
+    '/api/sources/extract-pdf',
+    express.raw({
+      type: (req) => !(req.headers['content-type'] ?? '').toLowerCase().includes('application/json'),
+      limit: '110mb',
+    })
+  );
+  app.use(
+    '/api/sources/extract-lecture',
+    express.raw({
+      type: (req) => !(req.headers['content-type'] ?? '').toLowerCase().includes('application/json'),
+      limit: '110mb',
+    })
+  );
   app.use(express.json({ limit: '55mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -594,6 +607,87 @@ Regras:
           // ignore cleanup failure
         }
       }
+    }
+  });
+
+  app.post('/api/sources/extract-pdf-pages', async (req: Request, res: Response) => {
+    try {
+      const fileName = safeTrimText(req.body?.fileName, 200) || 'documento.pdf';
+      const rawPages = Array.isArray(req.body?.pages) ? req.body.pages : [];
+      if (rawPages.length === 0) {
+        res.status(400).json({ error: 'Nenhuma página enviada para leitura.' });
+        return;
+      }
+
+      const validPages = rawPages
+        .slice(0, 8)
+        .map((p: Record<string, unknown>) => ({
+          pageNumber: Math.max(1, Math.round(Number(p.pageNumber) || 1)),
+          mimeType: safeTrimText(p.mimeType, 40) || 'image/jpeg',
+          base64Data: typeof p.base64Data === 'string' ? p.base64Data : '',
+        }))
+        .filter((p: { base64Data: string }) => p.base64Data.length > 0);
+
+      if (validPages.length === 0) {
+        res.status(400).json({ error: 'Imagens das páginas do PDF inválidas.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const parts: Array<
+        | { inlineData: { mimeType: string; data: string } }
+        | { text: string }
+      > = [];
+
+      for (const p of validPages) {
+        parts.push({ text: `Página ${p.pageNumber} de "${fileName}":` });
+        parts.push({ inlineData: { mimeType: p.mimeType, data: p.base64Data } });
+      }
+
+      parts.push({
+        text: `Para CADA página enviada acima do PDF "${fileName}", transcreva integralmente todo texto, título, legenda, tabela ou fórmula visível, e quando houver esquemas/lâminas/figuras descreva em "[Figura/Imagem: ...]".
+Retorne JSON com "pages": lista contendo { "pageNumber": number, "text": string } para cada página enviada, preservando fielmente os números de página.`,
+      });
+
+      const ocrRes = await generateWithFallback(ai, {
+        contents: { parts },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              pages: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    pageNumber: { type: Type.INTEGER },
+                    text: { type: Type.STRING },
+                  },
+                  required: ['pageNumber', 'text'],
+                },
+              },
+            },
+            required: ['pages'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(extractJsonText(ocrRes.text, '{}'));
+      const pagesOut = Array.isArray(parsed.pages)
+        ? parsed.pages
+            .map((p: Record<string, unknown>) => ({
+              pageNumber: Math.max(1, Math.round(Number(p.pageNumber) || 1)),
+              text: safeString(p.text),
+            }))
+            .filter((p: { text: string }) => Boolean(p.text))
+        : [];
+
+      res.json({ pages: pagesOut });
+    } catch (err) {
+      res.status(500).json({
+        error: formatGeminiError(err, 'Erro ao ler lote de páginas escaneadas do PDF.'),
+      });
     }
   });
 
@@ -735,7 +829,14 @@ Regras:
       const mediaKind = req.body?.mediaKind === 'audio' ? 'audio' : 'image';
       const base64Data = typeof req.body?.base64Data === 'string' ? req.body.base64Data : '';
 
-      const allowedImageMimes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+      const allowedImageMimes = [
+        'image/png',
+        'image/jpeg',
+        'image/jpg',
+        'image/webp',
+        'image/heic',
+        'image/heif',
+      ];
       const normalizedAudioMime = mediaKind === 'audio' ? normalizeAudioMimeType(mimeType) : null;
 
       if (!base64Data || base64Data.length > 20_000_000) {
@@ -744,7 +845,7 @@ Regras:
       }
 
       if (mediaKind === 'image' && !allowedImageMimes.includes(mimeType)) {
-        res.status(400).json({ error: 'Formato de imagem não suportado. Use PNG, JPG ou WEBP.' });
+        res.status(400).json({ error: 'Formato de imagem não suportado. Use PNG, JPG, WEBP ou HEIC.' });
         return;
       }
 
@@ -786,16 +887,19 @@ Regras:
           parts: [
             { inlineData: { mimeType: imageMime, data: base64Data } },
             {
-              text: `Extraia integralmente o texto (OCR), títulos, listas, tabelas e fórmulas visíveis nesta imagem de estudo (${fileName}) em português organizado por seções. Se houver diagramas/esquemas rotulados, descreva apenas o que está explicitamente visível. Nunca invente informações. Se a imagem estiver borrada, vazia ou sem conteúdo de estudo legível, responda exatamente ILEGIVEL.`,
+              text: `Analise esta imagem de estudo ("${fileName}") em português do Brasil:
+1. Se houver texto, anotações, títulos, tabelas, rótulos ou fórmulas visíveis, transcreva-os integralmente (OCR) organizados por seções.
+2. Se for fotografia científica, lâmina histológica, anatomia, animal, mapa, gráfico ou esquema visual (mesmo com pouco ou nenhum texto), descreva objetivamente o que está visível na imagem (estruturas identificáveis, características morfológicas, partes e relações visuais).
+3. Nunca invente conteúdo que não esteja na imagem. Responda exatamente ILEGIVEL apenas se a imagem estiver completamente em branco, toda preta ou totalmente corrompida.`,
             },
           ],
         },
       });
 
       const ocrText = (ocrRes.text ?? '').trim();
-      if (!ocrText || ocrText.toUpperCase() === 'ILEGIVEL' || ocrText.length < 12) {
+      if (!ocrText || ocrText.toUpperCase() === 'ILEGIVEL' || ocrText.length < 10) {
         res.status(422).json({
-          error: 'Não foi possível extrair texto ou esquema legível desta imagem. Envie uma foto mais nítida.',
+          error: 'Não foi possível identificar conteúdo visual ou texto legível nesta imagem. Envie uma foto mais nítida.',
         });
         return;
       }
@@ -1882,10 +1986,11 @@ ${sourcesText && summaryMarkdown ? `\n\nResumo Estruturado:\n${summaryMarkdown}`
       const subject = safeTrimText(req.body?.subject, 100) || 'Ciências Biológicas';
       const imageDataUrl = safeString(req.body?.imageDataUrl);
       const sourcesText = safeTrimText(req.body?.sourcesText, 40000);
+      const pageTextHint = safeTrimText(req.body?.pageTextHint, 8000);
 
       const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/i);
       if (!match) {
-        res.status(400).json({ error: 'Envie uma imagem válida (PNG, JPG ou WEBP) para o repasso.' });
+        res.status(400).json({ error: 'Envie uma imagem válida (PNG, JPG, WEBP) ou PDF para o repasso.' });
         return;
       }
 
@@ -1899,19 +2004,26 @@ ${sourcesText && summaryMarkdown ? `\n\nResumo Estruturado:\n${summaryMarkdown}`
           parts: [
             { inlineData: { mimeType: imageMime, data: base64Data } },
             {
-              text: `Você é um monitor de laboratório prático (${subject}) preparando um repasso por imagem para "${title}" (ex.: laminário de histologia, anatomia animal ou atlas ilustrado).
+              text: `Você é um monitor de laboratório prático (${subject}) preparando um repasso ativo por imagem/PDF para "${title}".
 
-Analise esta imagem com atenção:
-1. Se a imagem contiver rótulos escritos, nomes de estruturas, setas ou legendas com respostas visíveis, localize CADA rótulo/resposta para que o sistema possa ocultá-lo com uma tarja (box_2d: [ymin, xmin, ymax, xmax] em escala normalizada de 0 a 1000 cobrindo exatamente o texto da resposta na imagem).
-2. Se a imagem não tiver texto escrito mas mostrar estruturas anatômicas/histológicas distintas identificáveis no contexto do material, localize até 8 estruturas principais com suas coordenadas [ymin, xmin, ymax, xmax] (0 a 1000).
-3. Para cada ponto (máximo 12), forneça:
-   - "answer": o nome exato da estrutura/rótulo (curto e objetivo, em português);
-   - "hint": uma dica breve (ex.: função, coloração ou posição anatômica);
-   - "distractors": exatamente 4 alternativas plausíveis porém incorretas, coerentes com a matéria "${subject}" e preferencialmente extraídas do mesmo conjunto de materiais abaixo.
-4. REGRA DE HONESTIDADE: Se a imagem estiver borrada, vazia ou não tiver estruturas/rótulos identificáveis com segurança, defina "insufficientInfo": true e explique em "warningMessage".
+OBJETIVO PRINCIPAL:
+1) APAGAR TUDO QUE ESTÁ ESCRITO NA IMAGEM/PÁGINA DO PDF, cobrindo 100% dos textos, rótulos, legendas, títulos de setas e anotações visíveis com blocos brancos opacos.
+2) DEIXAR TUDO TRANSCRITO AO LADO em "transcribedText" e preparar cada bloco apagado como pergunta de QUIZ com 5 opções.
 
-Conjunto de materiais do caderno (para alinhar vocabulário e criar distratores):
-${sourcesText || 'Sem texto complementar; baseie-se apenas no que está visível na imagem.'}`,
+Instruções detalhadas:
+- Se a imagem/página contiver textos escritos, palavras, nomes de estruturas, legendas ou rótulos, localize CADA bloco de texto/rótulo escrito visível (até 20 blocos; agrupe palavras da mesma linha/legenda em um único bloco para não fragmentar a mesma resposta).
+- As coordenadas [ymin, xmin, ymax, xmax] (escala 0 a 1000) DEVEM cobrir desde ANTES da primeira letra até DEPOIS da última letra do texto completo (incluindo acentos e descendentes), adicionando ~12 a 20 unidades em cada borda, sem apagar linhas/setas apontando para a anatomia ou células.
+- Se a imagem não tiver absolutamente nenhum texto escrito (apenas foto pura de lâmina ou animal), localize até 8 estruturas anatômicas/histológicas distintas na foto para cobrança visual.
+- Em "transcribedText", faça uma transcrição completa, fiel e organizada de TODO o conteúdo escrito presente nesta imagem/página (títulos, explicações, setas/legendas e termos), em texto limpo em português/termos originais para ser lida ao lado da foto apagada.
+- Para cada item em "spots":
+  - "answer": o texto exato que estava escrito naquele bloco apagado (curto e objetivo; máx. 90 caracteres).
+  - "contextExcerpt": uma frase curta ou contexto explicativo que descreve o papel/posição daquele item no conteúdo transcrito (sem entregar exatamente a resposta se possível).
+  - "hint": uma dica breve para ajudar o aluno a escolher entre as opções sem entregar a resposta literal.
+  - "distractors": exatamente 4 alternativas plausíveis porém incorretas, coerentes com "${subject}" e preferencialmente usando outros termos da própria imagem/página ou do material abaixo.
+- REGRA DE HONESTIDADE: Se a imagem estiver completamente vazia, ilegível ou sem conteúdo de estudo identificável, defina "insufficientInfo": true e explique em "warningMessage".
+
+${pageTextHint ? `Texto nativo extraído desta página do PDF (use para fidelidade da transcrição):\n${pageTextHint}\n\n` : ''}Conjunto de materiais do caderno (para alinhar vocabulário e criar distratores):
+${sourcesText || 'Sem texto complementar; baseie-se no que está visível na imagem/página.'}`,
             },
           ],
         },
@@ -1922,12 +2034,14 @@ ${sourcesText || 'Sem texto complementar; baseie-se apenas no que está visível
             properties: {
               insufficientInfo: { type: Type.BOOLEAN },
               warningMessage: { type: Type.STRING },
+              transcribedText: { type: Type.STRING },
               spots: {
                 type: Type.ARRAY,
                 items: {
                   type: Type.OBJECT,
                   properties: {
                     answer: { type: Type.STRING },
+                    contextExcerpt: { type: Type.STRING },
                     hint: { type: Type.STRING },
                     ymin: { type: Type.INTEGER },
                     xmin: { type: Type.INTEGER },
@@ -1942,18 +2056,21 @@ ${sourcesText || 'Sem texto complementar; baseie-se apenas no que está visível
                 },
               },
             },
-            required: ['insufficientInfo', 'warningMessage', 'spots'],
+            required: ['insufficientInfo', 'warningMessage', 'transcribedText', 'spots'],
           },
         },
       });
 
       const parsed = JSON.parse(extractJsonText(response.text, '{}'));
+      const transcribedText = safeTrimText(parsed.transcribedText, 12000) || pageTextHint;
+
       if (parsed.insufficientInfo) {
         res.json({
           insufficientInfo: true,
           warningMessage:
             safeTrimText(parsed.warningMessage, 400) ||
-            'Não foi possível identificar rótulos ou estruturas nítidas nesta imagem. Você pode marcar as tarjas manualmente clicando ou arrastando sobre a imagem.',
+            'Não foi possível identificar rótulos ou textos nítidos nesta imagem. Você pode marcar as tarjas manualmente clicando ou arrastando sobre a imagem.',
+          transcribedText,
           spots: [],
         });
         return;
@@ -1961,7 +2078,7 @@ ${sourcesText || 'Sem texto complementar; baseie-se apenas no que está visível
 
       const rawSpots = Array.isArray(parsed.spots) ? parsed.spots : [];
       const spots = rawSpots
-        .slice(0, 12)
+        .slice(0, 20)
         .map((item: Record<string, unknown>, idx: number) => {
           const answer = safeTrimText(item.answer, 90);
           if (!answer) return null;
@@ -1969,7 +2086,7 @@ ${sourcesText || 'Sem texto complementar; baseie-se apenas no que está visível
           const xmin = Number(item.xmin) || 0;
           const ymax = Number(item.ymax) || ymin + 70;
           const xmax = Number(item.xmax) || xmin + 180;
-          const box = boxFromGeminiNormalized(ymin, xmin, ymax, xmax);
+          const box = padEraseBox(boxFromGeminiNormalized(ymin, xmin, ymax, xmax));
           const distractors = Array.isArray(item.distractors)
             ? item.distractors
                 .map((d) => safeTrimText(d, 90))
@@ -1980,6 +2097,7 @@ ${sourcesText || 'Sem texto complementar; baseie-se apenas no que está visível
             id: `spot-ai-${Date.now()}-${idx}`,
             ...box,
             answer,
+            contextExcerpt: safeTrimText(item.contextExcerpt, 220),
             hint: safeTrimText(item.hint, 160),
             distractors,
           };
@@ -1990,7 +2108,8 @@ ${sourcesText || 'Sem texto complementar; baseie-se apenas no que está visível
         res.json({
           insufficientInfo: true,
           warningMessage:
-            'Nenhum rótulo automático encontrado. Arraste sobre a imagem para criar suas próprias tarjas de ocultação.',
+            'Nenhum rótulo automático encontrado. Arraste sobre a imagem para apagar áreas em branco manualmente.',
+          transcribedText,
           spots: [],
         });
         return;
@@ -1999,11 +2118,14 @@ ${sourcesText || 'Sem texto complementar; baseie-se apenas no que está visível
       res.json({
         insufficientInfo: false,
         warningMessage: '',
+        transcribedText:
+          transcribedText ||
+          spots.map((s: { answer: string }, i: number) => `${i + 1}. ${s.answer}`).join('\n'),
         spots,
       });
     } catch (err) {
       res.status(500).json({
-        error: formatGeminiError(err, 'Erro ao detectar rótulos e estruturas na imagem.'),
+        error: formatGeminiError(err, 'Erro ao detectar rótulos e transcrever textos da imagem/PDF.'),
       });
     }
   });
@@ -2167,10 +2289,16 @@ ${sourcesText || 'Sem texto complementar; baseie-se apenas no que está visível
     }
   });
 
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -2184,7 +2312,7 @@ ${sourcesText || 'Sem texto complementar; baseie-se apenas no que está visível
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Caderno Vivo server listening on http://0.0.0.0:${PORT}`);
   });
 }

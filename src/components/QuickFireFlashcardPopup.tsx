@@ -111,7 +111,7 @@ export function QuickFireFlashcardPopup({
       role="region"
       aria-label="Quick-Fire diário de flashcards"
       data-testid="quickfire-popup"
-      className="animate-pop-in fixed bottom-4 left-4 lg:left-[256px] z-40 w-[calc(100vw-2rem)] sm:w-[392px] bg-[#fffdf9] border border-stone-300 rounded-2xl shadow-[0_22px_46px_-12px_rgba(22,35,54,0.32),0_4px_0_rgba(214,211,209,0.7)] overflow-hidden"
+      className="animate-pop-in fixed bottom-4 right-4 z-40 w-[calc(100vw-2rem)] sm:w-[376px] bg-[#fffdf9] border border-stone-300 rounded-2xl shadow-[0_20px_42px_-12px_rgba(22,35,54,0.28)] overflow-hidden"
     >
       {/* Oxford Navy Header Bar */}
       <div className="px-3.5 py-2.5 bg-[#162336] border-b border-[#0f1927] text-white flex items-center justify-between gap-2">

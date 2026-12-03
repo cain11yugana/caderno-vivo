@@ -10,16 +10,15 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
-    background-color: #f5f1e8;
+    background-color: #f6f4ef;
     color: #1c1917;
   }
 
   body {
     background-image:
-      radial-gradient(920px 500px at 88% -4%, rgba(245, 158, 11, 0.12), transparent 60%),
-      radial-gradient(760px 480px at 8% 12%, rgba(13, 148, 136, 0.10), transparent 58%),
-      radial-gradient(640px 420px at 56% 96%, rgba(234, 88, 12, 0.08), transparent 60%);
-    background-color: #f5f1e8;
+      radial-gradient(880px 440px at 90% -6%, rgba(245, 158, 11, 0.08), transparent 62%),
+      radial-gradient(720px 440px at 6% 10%, rgba(13, 148, 136, 0.07), transparent 60%);
+    background-color: #f6f4ef;
   }
 
   h1, h2, .font-display {
@@ -32,14 +31,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Tactile 3D Stationery & Study Desk Surfaces */
+/* Crisp Editorial Stationery & Study Desk Surfaces */
 .card-3d {
-  background: linear-gradient(180deg, #fffdf9 0%, #fcf8f0 100%);
-  border: 1px solid rgba(214, 203, 184, 0.9);
+  background-color: #ffffff;
+  border: 1px solid rgba(214, 207, 194, 0.92);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 3px 0 rgba(208, 196, 176, 0.65),
-    0 14px 30px -14px rgba(28, 25, 23, 0.11);
+    0 1px 2px rgba(28, 25, 23, 0.04),
+    0 10px 26px -14px rgba(28, 25, 23, 0.11);
 }
 
 .card-3d-interactive {
@@ -51,27 +49,22 @@
 
 .card-3d-interactive:hover {
   transform: translateY(-2px);
+  border-color: rgba(180, 170, 154, 0.95);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    0 5px 0 rgba(208, 196, 176, 0.7),
-    0 18px 34px -12px rgba(28, 25, 23, 0.16);
+    0 2px 4px rgba(28, 25, 23, 0.06),
+    0 16px 32px -14px rgba(28, 25, 23, 0.14);
 }
 
 .well-3d {
-  background: linear-gradient(180deg, #efe9dc 0%, #f7f3ea 100%);
-  border: 1px solid rgba(214, 203, 184, 0.9);
-  box-shadow:
-    inset 0 2px 5px rgba(28, 25, 23, 0.06),
-    inset 0 1px 1px rgba(28, 25, 23, 0.04),
-    0 1px 0 rgba(255, 255, 255, 0.9);
+  background-color: #f6f3ec;
+  border: 1px solid rgba(214, 207, 194, 0.92);
+  box-shadow: inset 0 1px 2px rgba(28, 25, 23, 0.05);
 }
 
 .segmented-3d {
-  background: linear-gradient(180deg, #e7dfd0 0%, #f1ece0 100%);
-  border: 1px solid rgba(206, 194, 174, 0.95);
-  box-shadow:
-    inset 0 2px 4px rgba(28, 25, 23, 0.08),
-    0 1px 0 rgba(255, 255, 255, 0.85);
+  background-color: #efebe2;
+  border: 1px solid rgba(206, 198, 182, 0.95);
+  box-shadow: inset 0 1px 2px rgba(28, 25, 23, 0.06);
 }
 
 .btn-3d-primary {
@@ -79,9 +72,9 @@
   border: 1px solid #1e40af;
   color: #ffffff;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    0 3px 0 #1e3a8a,
-    0 8px 18px -4px rgba(29, 78, 216, 0.32);
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 2px 0 #1e3a8a,
+    0 6px 14px -4px rgba(29, 78, 216, 0.28);
   transition:
     transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -89,51 +82,50 @@
 }
 
 .btn-3d-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
+  filter: brightness(1.05);
 }
 
 .btn-3d-primary:active:not(:disabled) {
-  transform: translateY(2px);
+  transform: translateY(1.5px);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.25),
-    0 1px 0 #1e3a8a,
-    0 3px 6px -2px rgba(29, 78, 216, 0.25);
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 1px 0 #1e3a8a;
 }
 
-/* Warm Coral-Terracotta CTA (replaces generic AI purple buttons) */
+/* Warm Terracotta Coral CTA */
 .btn-3d-violet,
 .btn-3d-coral {
   background: linear-gradient(180deg, #f97316 0%, #ea580c 100%);
   border: 1px solid #c2410c;
   color: #ffffff;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
-    0 3px 0 #9a3412,
-    0 8px 18px -4px rgba(234, 88, 12, 0.34);
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 2px 0 #9a3412,
+    0 6px 14px -4px rgba(234, 88, 12, 0.28);
   transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 140ms ease;
 }
 
 .btn-3d-violet:hover:not(:disabled),
 .btn-3d-coral:hover:not(:disabled) {
-  filter: brightness(1.06);
+  filter: brightness(1.05);
 }
 
 .btn-3d-violet:active:not(:disabled),
 .btn-3d-coral:active:not(:disabled) {
-  transform: translateY(2px);
+  transform: translateY(1.5px);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
     0 1px 0 #9a3412;
 }
 
 .btn-3d-emerald {
-  background: linear-gradient(180deg, #10b981 0%, #059669 100%);
-  border: 1px solid #047857;
+  background: linear-gradient(180deg, #0d9488 0%, #0f766e 100%);
+  border: 1px solid #115e59;
   color: #ffffff;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
-    0 3px 0 #065f46,
-    0 8px 18px -4px rgba(5, 150, 105, 0.32);
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 2px 0 #134e4a,
+    0 6px 14px -4px rgba(15, 118, 110, 0.28);
   transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 140ms ease;
 }
 
@@ -142,10 +134,10 @@
 }
 
 .btn-3d-emerald:active:not(:disabled) {
-  transform: translateY(2px);
+  transform: translateY(1.5px);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.25),
-    0 1px 0 #065f46;
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 1px 0 #134e4a;
 }
 
 .btn-3d-dark {
@@ -153,9 +145,9 @@
   border: 1px solid #020617;
   color: #ffffff;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 3px 0 #020617,
-    0 8px 16px -4px rgba(15, 23, 42, 0.28);
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 2px 0 #020617,
+    0 6px 14px -4px rgba(15, 23, 42, 0.24);
   transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 140ms ease;
 }
 
@@ -164,34 +156,30 @@
 }
 
 .btn-3d-dark:active:not(:disabled) {
-  transform: translateY(2px);
+  transform: translateY(1.5px);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 1px 0 #020617,
-    0 3px 6px -2px rgba(15, 23, 42, 0.24);
+    0 1px 0 #020617;
 }
 
 .btn-3d-secondary {
-  background: linear-gradient(180deg, #ffffff 0%, #f4efe4 100%);
-  border: 1px solid rgba(206, 194, 174, 0.95);
+  background-color: #ffffff;
+  border: 1px solid rgba(206, 198, 182, 0.95);
   color: #1c1917;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 2px 0 rgba(206, 194, 174, 0.85),
-    0 6px 12px -4px rgba(28, 25, 23, 0.08);
-  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+    0 1px 0 rgba(206, 198, 182, 0.8),
+    0 4px 10px -4px rgba(28, 25, 23, 0.08);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, border-color 140ms ease;
 }
 
 .btn-3d-secondary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #ffffff 0%, #ebe3d3 100%);
+  background-color: #faf7f0;
+  border-color: rgba(168, 160, 145, 0.95);
 }
 
 .btn-3d-secondary:active:not(:disabled) {
-  transform: translateY(1.5px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.8),
-    0 1px 0 rgba(206, 194, 174, 0.85),
-    0 2px 4px -2px rgba(28, 25, 23, 0.06);
+  transform: translateY(1px);
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.06);
 }
 
 .btn-3d-primary:focus-visible,
@@ -224,15 +212,15 @@
 
 /* Warm parchment grid backdrop for mind maps */
 .canvas-dot-grid {
-  background-color: #f7f3ea;
-  background-image: radial-gradient(rgba(13, 148, 136, 0.24) 1.1px, transparent 1.1px);
+  background-color: #f7f4ec;
+  background-image: radial-gradient(rgba(13, 148, 136, 0.2) 1.1px, transparent 1.1px);
   background-size: 18px 18px;
 }
 
 @keyframes gentlePopIn {
   0% {
     opacity: 0;
-    transform: translateY(6px) scale(0.98);
+    transform: translateY(6px) scale(0.985);
   }
   100% {
     opacity: 1;
@@ -241,16 +229,16 @@
 }
 
 .animate-pop-in {
-  animation: gentlePopIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: gentlePopIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Google Sign-In official button with tactile depth */
+/* Google Sign-In official button */
 .gsi-material-button {
   -moz-user-select: none;
   -webkit-user-select: none;
   -ms-user-select: none;
   user-select: none;
-  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  background: #ffffff;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   color: #0f172a;
@@ -261,30 +249,24 @@
   font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 600;
-  height: 38px;
-  padding: 0 14px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 2px 0 rgba(203, 213, 225, 0.85),
-    0 4px 10px -3px rgba(15, 23, 42, 0.08);
-  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms ease;
+  height: 36px;
+  padding: 0 13px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
   white-space: nowrap;
 }
 
 .gsi-material-button:hover {
-  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  background: #f8fafc;
   border-color: #94a3b8;
 }
 
 .gsi-material-button:active {
-  transform: translateY(1.5px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.8),
-    0 1px 0 rgba(203, 213, 225, 0.85);
+  transform: translateY(1px);
 }
 
 .gsi-material-button:focus-visible {
-  outline: 2px solid #4f46e5;
+  outline: 2px solid #0d9488;
   outline-offset: 2px;
 }
 
@@ -295,8 +277,8 @@
 }
 
 .gsi-material-button-icon {
-  height: 18px;
-  width: 18px;
+  height: 17px;
+  width: 17px;
   flex-shrink: 0;
 }
 

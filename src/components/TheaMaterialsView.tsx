@@ -19,11 +19,14 @@ import {
 import type { RagCitation, SourceType, StudyNotebook, StudySource } from '../types/study';
 import {
   countWords,
+  formatFriendlySourceError,
   readSourceFileToContent,
+  safeReadApiJson,
   sanitizeSourceText,
   SOURCE_FILE_ACCEPT,
 } from '../utils/fileParser';
 import { retrieveRelevantChunks } from '../utils/ragRetriever';
+import { buildBoundedSourcesTextForRoute } from '../utils/pdfTextHelpers';
 import { buildMicrophoneSourcePayload } from '../utils/podcastPlayer';
 import { LectureRecorderButton } from './LectureRecorderButton';
 import { MicrophoneRecorderButton } from './MicrophoneRecorderButton';
@@ -65,32 +68,77 @@ export function TheaMaterialsView({
 }: TheaMaterialsViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [subTab, setSubTab] = useState<'materials' | 'ask'>('materials');
-  const [showAddMenu, setShowAddMenu] = useState(false);
+  const [showRecordMenu, setShowRecordMenu] = useState(false);
   const [showPasteBox, setShowPasteBox] = useState(false);
   const [pasteTitle, setPasteTitle] = useState('');
   const [pasteContent, setPasteContent] = useState('');
   const [isImporting, setIsImporting] = useState(false);
+  const [importProgressMsg, setImportProgressMsg] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const [question, setQuestion] = useState('');
   const [isAsking, setIsAsking] = useState(false);
   const [qaHistory, setQaHistory] = useState<QaHistoryEntry[]>([]);
 
-  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
+  const showSuccessNotice = (msg: string) => {
+    setNoticeMsg(msg);
+    window.setTimeout(() => setNoticeMsg(null), 4000);
+  };
+
+  const importFilesList = async (fileList: FileList | File[]) => {
+    const pickedFiles = Array.from(fileList);
+    if (pickedFiles.length === 0) return;
+
     setErrorMsg(null);
+    setNoticeMsg(null);
     setIsImporting(true);
+    setImportProgressMsg(null);
+    let addedCount = 0;
+    const failures: string[] = [];
+
     try {
-      const parsed = await readSourceFileToContent(file);
-      await onAddSource(parsed);
-      setShowAddMenu(false);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erro ao processar arquivo.');
+      for (const file of pickedFiles) {
+        try {
+          const parsed = await readSourceFileToContent(file, {
+            onProgress: (msg) => setImportProgressMsg(msg),
+          });
+          await onAddSource(parsed);
+          addedCount += 1;
+        } catch (err) {
+          failures.push(`${file.name}: ${formatFriendlySourceError(err)}`);
+        }
+      }
+      if (addedCount > 0) {
+        showSuccessNotice(
+          addedCount === 1
+            ? '1 material adicionado ao caderno.'
+            : `${addedCount} materiais adicionados ao caderno.`
+        );
+      }
+      if (failures.length > 0) {
+        setErrorMsg(failures.join(' · '));
+      }
     } finally {
       setIsImporting(false);
+      setImportProgressMsg(null);
+    }
+  };
+
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0) return;
+    const picked = Array.from(e.target.files);
+    e.target.value = '';
+    await importFilesList(picked);
+  };
+
+  const handleDropFiles = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      await importFilesList(e.dataTransfer.files);
     }
   };
 
@@ -102,6 +150,7 @@ export function TheaMaterialsView({
       return;
     }
     setErrorMsg(null);
+    setNoticeMsg(null);
     setIsImporting(true);
     try {
       await onAddSource({
@@ -113,9 +162,9 @@ export function TheaMaterialsView({
       setPasteTitle('');
       setPasteContent('');
       setShowPasteBox(false);
-      setShowAddMenu(false);
+      showSuccessNotice('Anotação adicionada aos materiais do caderno.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erro ao salvar material.');
+      setErrorMsg(formatFriendlySourceError(err, 'Erro ao salvar material.'));
     } finally {
       setIsImporting(false);
     }
@@ -140,7 +189,7 @@ export function TheaMaterialsView({
           title: notebook.title,
           subject: notebook.subject,
           question: cleanQ,
-          sourcesText: combined,
+          sourcesText: buildBoundedSourcesTextForRoute(combined, 110000),
           retrievedChunks: retrieved.results.map((r) => ({
             chunkId: r.chunk.chunkId,
             sourceTitle: r.chunk.sourceTitle,
@@ -149,13 +198,13 @@ export function TheaMaterialsView({
           })),
         }),
       });
-      const data = (await res.json()) as {
+      const data = await safeReadApiJson<{
         answer?: string;
         insufficientInfo?: boolean;
         missingInfoReason?: string;
         citations?: RagCitation[];
         error?: string;
-      };
+      }>(res, 'Não foi possível responder à pergunta.');
       if (!res.ok || !data.answer) {
         throw new Error(data.error || 'Não foi possível responder à pergunta.');
       }
@@ -181,7 +230,7 @@ export function TheaMaterialsView({
       ]);
       setQuestion('');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erro ao consultar o material.');
+      setErrorMsg(formatFriendlySourceError(err, 'Erro ao consultar o material.'));
     } finally {
       setIsAsking(false);
     }
@@ -273,29 +322,60 @@ export function TheaMaterialsView({
         </p>
       )}
 
+      {noticeMsg && (
+        <p role="status" className="p-3 text-sm text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl font-medium">
+          {noticeMsg}
+        </p>
+      )}
+
       {subTab === 'materials' ? (
-        <section className="card-3d rounded-2xl p-6 space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
+        <section
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDropFiles}
+          className={`card-3d rounded-2xl p-6 space-y-4 transition-colors ${
+            isDragging ? 'ring-2 ring-teal-500 bg-teal-50/40' : ''
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setShowAddMenu((v) => !v)}
-              className="btn-3d-secondary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl whitespace-nowrap"
+              disabled={isImporting}
+              onClick={() => fileInputRef.current?.click()}
+              className="btn-3d-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl disabled:opacity-50 whitespace-nowrap"
             >
-              <Plus className="w-4 h-4 text-teal-700" aria-hidden="true" />
-              Adicionar
+              {isImporting ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {isImporting
+                ? importProgressMsg || 'Processando material...'
+                : 'Enviar arquivo (PDF / Word / Foto / Slide)'}
             </button>
 
-            {showAddMenu && (
+            <button
+              type="button"
+              onClick={() => setShowPasteBox((v) => !v)}
+              className="btn-3d-secondary px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap"
+            >
+              Colar texto / anotação
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowRecordMenu((v) => !v)}
+              className="btn-3d-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+              Gravar voz / aula
+            </button>
+
+            {showRecordMenu && (
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={isImporting}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="btn-3d-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl disabled:opacity-50 whitespace-nowrap"
-                >
-                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                  {isImporting ? 'Processando mídia...' : 'Enviar PDF / PPTX / Foto / Áudio'}
-                </button>
                 <MicrophoneRecorderButton
                   mode="source"
                   idleLabel="Gravar áudio (Microfone)"
@@ -308,7 +388,10 @@ export function TheaMaterialsView({
                       await onAddSource(
                         buildMicrophoneSourcePayload(text, `Áudio Microfone ${sources.length + 1}`)
                       );
-                      setShowAddMenu(false);
+                      setShowRecordMenu(false);
+                      showSuccessNotice('Áudio transcrito e adicionado ao caderno.');
+                    } catch (err) {
+                      setErrorMsg(formatFriendlySourceError(err));
                     } finally {
                       setIsImporting(false);
                     }
@@ -337,34 +420,31 @@ export function TheaMaterialsView({
                           previewDataUrl: snap.dataUrl,
                         });
                       }
-                      setShowAddMenu(false);
+                      setShowRecordMenu(false);
+                      showSuccessNotice('Gravação da aula adicionada aos materiais.');
+                    } catch (err) {
+                      setErrorMsg(formatFriendlySourceError(err));
                     } finally {
                       setIsImporting(false);
                     }
                   }}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPasteBox((v) => !v)}
-                  className="btn-3d-secondary px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap"
-                >
-                  Colar anotação
-                </button>
               </div>
             )}
 
             <input
               ref={fileInputRef}
               type="file"
+              multiple
               accept={SOURCE_FILE_ACCEPT}
               onChange={handleFilePick}
-              aria-label="Enviar PDF, slides PPTX, imagem OCR, áudio/vídeo de aula ou texto para este kit"
+              aria-label="Enviar PDF, Word DOCX, slides PPTX, foto/lâmina, áudio/vídeo de aula ou texto para este kit"
               className="hidden"
             />
           </div>
 
           <p className="text-xs text-slate-600">
-            Aceita livros e apostilas em PDF, slides (.pptx), fotos de quadro/anotações (PNG/JPG/WEBP), gravações de aula (.mp3/.wav/.mp4/.webm), gravação ao vivo (áudio + câmera) e texto.
+            Arraste arquivos aqui ou clique acima. Aceita PDF, Word (.docx), PowerPoint (.pptx), fotos/lâminas (PNG/JPG/WEBP/HEIC), gravações (.mp3/.wav/.mp4/.webm) e texto.
           </p>
 
           {showPasteBox && (
@@ -405,7 +485,7 @@ export function TheaMaterialsView({
 
           {sources.length === 0 ? (
             <p className="text-sm text-slate-600 py-6 text-center">
-              Nenhum arquivo conectado neste kit ainda. Clique em “+ Adicionar” para importar PDF, foto, áudio ou slide.
+              Nenhum arquivo conectado neste kit ainda. Clique em “Enviar arquivo” ou “Colar texto” acima.
             </p>
           ) : (
             <div className="space-y-2.5 max-w-2xl">

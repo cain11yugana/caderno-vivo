@@ -82,9 +82,17 @@ export async function seedCloudNotebooksIfEmpty(
         ownerId: uid,
         title: clampUtf8Bytes(bundle.notebook.title, BLUEPRINT_LIMITS.TITLE_MAX),
         subject: clampUtf8Bytes(bundle.notebook.subject, BLUEPRINT_LIMITS.SUBJECT_MAX),
-        summaryMarkdown: clampUtf8Bytes(bundle.notebook.summaryMarkdown, BLUEPRINT_LIMITS.SUMMARY_MAX),
-        feynmanSummary: clampUtf8Bytes(bundle.notebook.feynmanSummary, BLUEPRINT_LIMITS.FEYNMAN_MAX),
-        keyTakeaways: bundle.notebook.keyTakeaways.slice(0, BLUEPRINT_LIMITS.TAKEAWAYS_MAX),
+        summaryMarkdown: clampUtf8Bytes(
+          bundle.notebook.summaryMarkdown,
+          Math.min(BLUEPRINT_LIMITS.SUMMARY_MAX, 760000)
+        ),
+        feynmanSummary: clampUtf8Bytes(
+          bundle.notebook.feynmanSummary,
+          Math.min(BLUEPRINT_LIMITS.FEYNMAN_MAX, 30000)
+        ),
+        keyTakeaways: bundle.notebook.keyTakeaways
+          .slice(0, BLUEPRINT_LIMITS.TAKEAWAYS_MAX)
+          .map((t) => clampUtf8Bytes(String(t), 400)),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -116,6 +124,18 @@ export async function seedCloudNotebooksIfEmpty(
 export async function saveNotebookToCloud(uid: string, notebook: StudyNotebook): Promise<void> {
   const nbId = safeId(notebook.id);
   const path = `users/${uid}/notebooks/${nbId}`;
+  const safeSummary = clampUtf8Bytes(
+    notebook.summaryMarkdown,
+    Math.min(BLUEPRINT_LIMITS.SUMMARY_MAX, 760000)
+  );
+  const safeFeynman = clampUtf8Bytes(
+    notebook.feynmanSummary,
+    Math.min(BLUEPRINT_LIMITS.FEYNMAN_MAX, 30000)
+  );
+  const safeTakeaways = notebook.keyTakeaways
+    .slice(0, BLUEPRINT_LIMITS.TAKEAWAYS_MAX)
+    .map((t) => clampUtf8Bytes(String(t), 400));
+
   try {
     const ref = doc(db, 'users', uid, 'notebooks', nbId);
     const snap = await getDoc(ref);
@@ -124,17 +144,17 @@ export async function saveNotebookToCloud(uid: string, notebook: StudyNotebook):
         ownerId: uid,
         title: clampUtf8Bytes(notebook.title.trim(), BLUEPRINT_LIMITS.TITLE_MAX) || 'Novo Caderno',
         subject: clampUtf8Bytes(notebook.subject.trim(), BLUEPRINT_LIMITS.SUBJECT_MAX) || 'Geral',
-        summaryMarkdown: clampUtf8Bytes(notebook.summaryMarkdown, BLUEPRINT_LIMITS.SUMMARY_MAX),
-        feynmanSummary: clampUtf8Bytes(notebook.feynmanSummary, BLUEPRINT_LIMITS.FEYNMAN_MAX),
-        keyTakeaways: notebook.keyTakeaways.slice(0, BLUEPRINT_LIMITS.TAKEAWAYS_MAX).map(String),
+        summaryMarkdown: safeSummary,
+        feynmanSummary: safeFeynman,
+        keyTakeaways: safeTakeaways,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
       await updateDoc(ref, {
-        summaryMarkdown: clampUtf8Bytes(notebook.summaryMarkdown, BLUEPRINT_LIMITS.SUMMARY_MAX),
-        feynmanSummary: clampUtf8Bytes(notebook.feynmanSummary, BLUEPRINT_LIMITS.FEYNMAN_MAX),
-        keyTakeaways: notebook.keyTakeaways.slice(0, BLUEPRINT_LIMITS.TAKEAWAYS_MAX).map(String),
+        summaryMarkdown: safeSummary,
+        feynmanSummary: safeFeynman,
+        keyTakeaways: safeTakeaways,
         updatedAt: serverTimestamp(),
       });
     }
@@ -158,8 +178,11 @@ export async function saveSourceToCloud(
       title: clampUtf8Bytes(source.title.trim(), BLUEPRINT_LIMITS.SOURCE_TITLE_MAX) || 'Fonte de Estudo',
       sourceType: source.sourceType,
       content:
-        clampUtf8Bytes(source.content, BLUEPRINT_LIMITS.SOURCE_CONTENT_MAX) ||
-        source.title.trim() ||
+        clampUtf8Bytes(
+          source.content,
+          Math.min(BLUEPRINT_LIMITS.SOURCE_CONTENT_MAX, 780000)
+        ) ||
+        clampUtf8Bytes(source.title.trim(), 200) ||
         'Conteúdo de estudo',
       wordCount: Math.max(0, Math.min(5000000, Math.round(source.wordCount))),
       createdAt: serverTimestamp(),

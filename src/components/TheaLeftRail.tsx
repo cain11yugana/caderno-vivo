@@ -206,12 +206,12 @@ export function TheaLeftRail({
           onSelectTab(item.id);
           onCloseMobile();
         }}
-        className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-[13px] font-medium rounded-xl border transition-all text-left whitespace-nowrap ${
+        className={`w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-medium rounded-xl border transition-colors text-left whitespace-nowrap ${
           isActive
-            ? `${item.activeBgClass} font-semibold shadow-xs`
+            ? 'bg-white/12 text-white border-white/20 font-semibold shadow-2xs'
             : isDisabled
-            ? 'border-transparent text-slate-500 cursor-not-allowed opacity-60'
-            : 'border-transparent text-slate-200 hover:bg-white/10 hover:text-white'
+            ? 'border-transparent text-slate-500 cursor-not-allowed opacity-55'
+            : 'border-transparent text-slate-300 hover:bg-white/8 hover:text-white'
         }`}
       >
         <Icon
@@ -224,7 +224,7 @@ export function TheaLeftRail({
   };
 
   const railBody = (
-    <div className="flex flex-col h-full bg-[#162336] text-slate-100 border-r border-[#0f1927] shadow-[4px_0_24px_-12px_rgba(15,23,42,0.35)]">
+    <div className="flex flex-col h-full bg-[#152033] text-slate-100 border-r border-slate-950/60">
       <div className="p-3.5 border-b border-white/10 space-y-2.5">
         <button
           type="button"

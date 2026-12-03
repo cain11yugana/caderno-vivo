@@ -36,7 +36,7 @@ export async function saveFullBundlesToIndexedDb(bundles: NotebookBundle[]): Pro
   try {
     const compact = bundles.map((b) => ({
       ...b,
-      podcasts: b.podcasts.map((p) => ({ ...p, audioBase64: undefined })),
+      podcasts: (b.podcasts ?? []).map((p) => ({ ...p, audioBase64: undefined })),
     }));
     const db = await openUnlimitedDb();
     await new Promise<void>((resolve, reject) => {

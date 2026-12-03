@@ -10,6 +10,7 @@ export interface ImageOcclusionSpot {
   hPct: number;
   answer: string;
   hint?: string;
+  contextExcerpt?: string;
   distractors: string[];
 }
 
@@ -19,6 +20,9 @@ export interface ImageRepassoSlide {
   sourceId?: string;
   title: string;
   spots: ImageOcclusionSpot[];
+  transcribedText?: string;
+  pageTextHint?: string;
+  transcribedAtIso?: string;
   createdAtIso: string;
   updatedAtIso: string;
 }
@@ -90,6 +94,23 @@ export function boxFromGeminiNormalized(
     yPct: Number(y1.toFixed(2)),
     wPct: Number(w.toFixed(2)),
     hPct: Number(h.toFixed(2)),
+  };
+}
+
+export function padEraseBox(
+  box: Pick<ImageOcclusionSpot, 'xPct' | 'yPct' | 'wPct' | 'hPct'>,
+  padXPct = 3.5,
+  padYPct = 1.8
+): Pick<ImageOcclusionSpot, 'xPct' | 'yPct' | 'wPct' | 'hPct'> {
+  const x1 = clampPct(box.xPct - padXPct, 0, 96);
+  const y1 = clampPct(box.yPct - padYPct, 0, 96);
+  const right = clampPct(box.xPct + box.wPct + padXPct * 1.15, x1 + 6, 100);
+  const bottom = clampPct(box.yPct + box.hPct + padYPct * 1.15, y1 + 5.5, 100);
+  return {
+    xPct: Number(x1.toFixed(2)),
+    yPct: Number(y1.toFixed(2)),
+    wPct: Number((right - x1).toFixed(2)),
+    hPct: Number((bottom - y1).toFixed(2)),
   };
 }
 
@@ -276,13 +297,33 @@ export function buildFiveOptionsForSpot(params: {
     distractorPool.push(clean);
   };
 
-  // Priority 1: Spot-specific distractors (manual or AI-generated)
-  for (const d of params.spot.distractors || []) {
+  // Collect spots from the current slide first so transcribed labels erased on the same photo/PDF compete directly
+  const currentSlide = params.slides.find((sl) =>
+    sl.spots.some((s) => s.id === params.spot.id)
+  );
+  const sameSlideOthers = (currentSlide?.spots ?? [])
+    .filter((other) => other.id !== params.spot.id)
+    .map((other) => other.answer);
+
+  // Priority 1: Interleave up to 2 same-slide erased terms + up to 2 spot-specific distractors
+  for (const label of sameSlideOthers.slice(0, 2)) {
+    tryAddDistractor(label);
+  }
+  for (const d of (params.spot.distractors || []).slice(0, 2)) {
     tryAddDistractor(d);
   }
 
-  // Priority 2: Other hidden spots in this notebook's slide collection
+  // Priority 2: Remaining spot-specific distractors & remaining same-slide erased terms
+  for (const d of params.spot.distractors || []) {
+    tryAddDistractor(d);
+  }
+  for (const label of sameSlideOthers) {
+    tryAddDistractor(label);
+  }
+
+  // Priority 3: Other hidden spots across other slides/pages in this notebook
   for (const slide of params.slides) {
+    if (slide.id === currentSlide?.id) continue;
     for (const other of slide.spots) {
       if (other.id !== params.spot.id) {
         tryAddDistractor(other.answer);
@@ -290,7 +331,7 @@ export function buildFiveOptionsForSpot(params: {
     }
   }
 
-  // Priority 3: Terms extracted from the notebook's own materials
+  // Priority 4: Terms extracted from the notebook's own materials
   if (distractorPool.length < 4) {
     const materialTerms = extractMaterialCandidateTerms({
       notebook: params.notebook,
@@ -304,7 +345,7 @@ export function buildFiveOptionsForSpot(params: {
     }
   }
 
-  // Priority 4: Fallback neutral choices if the notebook currently has fewer than 5 unique terms
+  // Priority 5: Fallback neutral choices if the notebook currently has fewer than 5 unique terms
   const fallbackOptions = [
     'Nenhuma das estruturas anteriores',
     'Camada de transição adjacente',
@@ -341,6 +382,64 @@ export function buildFiveOptionsForSpot(params: {
   };
 }
 
+export function buildShuffledTranscribedBank(
+  spots: ImageOcclusionSpot[],
+  shuffleKey = 'default'
+): Array<{ spotId: string; answer: string }> {
+  const seen = new Set<string>();
+  const items: Array<{ spotId: string; answer: string }> = [];
+
+  for (const sp of spots) {
+    const clean = sp.answer.trim();
+    const norm = normalizeRepassoAnswer(clean);
+    if (!clean || !norm || seen.has(norm)) continue;
+    seen.add(norm);
+    items.push({ spotId: sp.id, answer: clean });
+  }
+
+  let seed = deterministicHash(`bank:${items.map((i) => i.spotId).join(',')}:${shuffleKey}`);
+  const nextRand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+
+  return items;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function maskAnswersInTranscription(
+  transcribedText: string,
+  spots: ImageOcclusionSpot[],
+  outcomes: Record<string, RepassoSpotOutcome>,
+  revealAll: boolean
+): string {
+  const clean = (transcribedText || '').trim();
+  if (!clean || revealAll || spots.length === 0) return clean;
+
+  let masked = clean;
+  // Mask longer phrases first so shorter substrings don't fracture longer phrases
+  const indexed = spots
+    .map((spot, idx) => ({ spot, num: idx + 1 }))
+    .filter(({ spot }) => !outcomes[spot.id] && spot.answer.trim().length >= 2)
+    .sort((a, b) => b.spot.answer.length - a.spot.answer.length);
+
+  for (const { spot, num } of indexed) {
+    const escaped = escapeRegExp(spot.answer.trim());
+    const regex = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu');
+    masked = masked.replace(regex, `[ _____ #${num} ]`);
+  }
+
+  return masked;
+}
+
 export function computeRepassoSessionScore(
   spots: ImageOcclusionSpot[],
   outcomes: Record<string, RepassoSpotOutcome>
@@ -374,6 +473,50 @@ export function computeRepassoSessionScore(
     accuracyPct: answered > 0 ? Math.round((correct / answered) * 100) : 0,
     missedSpotIds,
   };
+}
+
+export interface PracticeQueueEntry {
+  slideId: string;
+  slideTitle: string;
+  spot: ImageOcclusionSpot;
+  spotNumberInSlide: number;
+  slideSpotCount: number;
+  selectedSlideOrder: number;
+  selectedSlideTotal: number;
+}
+
+export function buildMultiSlidePracticeQueue(
+  slides: ImageRepassoSlide[],
+  selectedSlideIds: string[],
+  onlySpotIds?: string[] | null
+): PracticeQueueEntry[] {
+  const targetSlides =
+    selectedSlideIds.length > 0
+      ? slides.filter((sl) => selectedSlideIds.includes(sl.id) && sl.spots.length > 0)
+      : slides.filter((sl) => sl.spots.length > 0);
+
+  const filterSpotSet =
+    onlySpotIds && onlySpotIds.length > 0 ? new Set(onlySpotIds) : null;
+
+  const queue: PracticeQueueEntry[] = [];
+  const totalSelectedWithSpots = targetSlides.length;
+
+  targetSlides.forEach((slide, sIdx) => {
+    slide.spots.forEach((spot, spotIdx) => {
+      if (filterSpotSet && !filterSpotSet.has(spot.id)) return;
+      queue.push({
+        slideId: slide.id,
+        slideTitle: slide.title,
+        spot,
+        spotNumberInSlide: spotIdx + 1,
+        slideSpotCount: slide.spots.length,
+        selectedSlideOrder: sIdx + 1,
+        selectedSlideTotal: totalSelectedWithSpots,
+      });
+    });
+  });
+
+  return queue;
 }
 
 export function loadStoredRepassoSlides(notebookId: string): ImageRepassoSlide[] {

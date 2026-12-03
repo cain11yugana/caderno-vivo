@@ -13,7 +13,11 @@ import {
   Upload,
 } from 'lucide-react';
 import type { QuizDifficulty } from '../types/study';
-import { readSourceFileToContent, SOURCE_FILE_ACCEPT } from '../utils/fileParser';
+import {
+  formatFriendlySourceError,
+  readSourceFileToContent,
+  SOURCE_FILE_ACCEPT,
+} from '../utils/fileParser';
 import {
   THEA_SUMMARY_STYLES,
   type TheaFileDraft,
@@ -86,6 +90,7 @@ export function TheaStudyKitCreator({
   const [questionCount, setQuestionCount] = useState<number>(5);
 
   const [isReadingFiles, setIsReadingFiles] = useState(false);
+  const [readingProgressMsg, setReadingProgressMsg] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -96,26 +101,40 @@ export function TheaStudyKitCreator({
 
     setErrorMsg(null);
     setIsReadingFiles(true);
+    setReadingProgressMsg(null);
     try {
       const parsedDrafts: TheaFileDraft[] = [];
+      const failures: string[] = [];
       for (const file of fileArray) {
-        const parsed = await readSourceFileToContent(file);
-        parsedDrafts.push({
-          id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          fileName: parsed.title,
-          sourceType: parsed.sourceType,
-          content: parsed.content,
-          wordCount: parsed.wordCount,
-          previewDataUrl: parsed.previewDataUrl,
-        });
+        try {
+          const parsed = await readSourceFileToContent(file, {
+            onProgress: (msg) => setReadingProgressMsg(msg),
+          });
+          parsedDrafts.push({
+            id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            fileName: parsed.title,
+            sourceType: parsed.sourceType,
+            content: parsed.content,
+            wordCount: parsed.wordCount,
+            previewDataUrl: parsed.previewDataUrl,
+          });
+        } catch (err) {
+          failures.push(`${file.name}: ${formatFriendlySourceError(err)}`);
+        }
       }
-      setFiles((prev) => [...prev, ...parsedDrafts]);
+      if (parsedDrafts.length > 0) {
+        setFiles((prev) => [...prev, ...parsedDrafts]);
+      }
+      if (failures.length > 0) {
+        setErrorMsg(failures.join(' · '));
+      }
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Não foi possível ler o PDF/arquivo enviado.'
+        formatFriendlySourceError(err, 'Não foi possível ler o PDF/arquivo enviado.')
       );
     } finally {
       setIsReadingFiles(false);
+      setReadingProgressMsg(null);
     }
   };
 
@@ -167,7 +186,7 @@ export function TheaStudyKitCreator({
       });
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Não foi possível gerar seu Kit de Estudo.'
+        formatFriendlySourceError(err, 'Não foi possível gerar seu Kit de Estudo.')
       );
     } finally {
       setIsGenerating(false);
@@ -317,11 +336,11 @@ export function TheaStudyKitCreator({
             <Upload className="w-6 h-6 text-teal-700 mx-auto mb-2" aria-hidden="true" />
             <p className="text-sm font-semibold text-slate-800">
               {isReadingFiles
-                ? 'Processando material (PDF / OCR / Transcrição)...'
+                ? readingProgressMsg || 'Processando material (PDF / OCR / Transcrição)...'
                 : 'Arraste seu material aqui ou clique no botão abaixo'}
             </p>
             <p className="text-xs text-slate-600 mt-1">
-              Suporta livros e apostilas em PDF (sem limite de páginas no resumo), PowerPoint (.pptx), Fotos/Lousa (.png, .jpg, .webp), Áudio e Vídeos de aula (.mp3, .wav, .mp4, .webm).
+              Suporta livros e apostilas em PDF, Word (.docx), PowerPoint (.pptx), Fotos/Lâminas (.png, .jpg, .webp, .heic), Áudio e Vídeos de aula (.mp3, .wav, .mp4, .webm).
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5">
               <button

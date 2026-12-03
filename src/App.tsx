@@ -2,12 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked,
   BookOpen,
-  Compass,
   FileText,
   Home,
   ListChecks,
   Menu,
   RefreshCw,
+  ScanSearch,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -72,7 +72,7 @@ import type {
   StudyNotebook,
   StudySource,
 } from './types/study';
-import { countWords } from './utils/fileParser';
+import { countWords, safeReadApiJson } from './utils/fileParser';
 import {
   aggregateSubjectLevels,
   buildSubjectLevelMap,
@@ -114,6 +114,7 @@ import { buildCachedCloudSnapshot } from './utils/pwaState';
 import type { SharedKitPayload } from './utils/shareContent';
 import { calculateNextSm2Review, type ReviewSlotSuggestion, type Sm2Rating } from './utils/spacedRepetition';
 import { buildTheaSourceDocument } from './utils/theaStudyKit';
+import { buildBoundedSourcesTextForRoute } from './utils/pdfTextHelpers';
 import {
   detectMobileAuthEnvironment,
   formatMobileAuthError,
@@ -237,7 +238,7 @@ function CadernoVivoWorkspace() {
     try {
       const compact = localBundles.map((b) => ({
         ...b,
-        podcasts: b.podcasts.map((p) => ({ ...p, audioBase64: undefined })),
+        podcasts: (b.podcasts ?? []).map((p) => ({ ...p, audioBase64: undefined })),
       }));
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(compact));
     } catch {
@@ -588,7 +589,13 @@ function CadernoVivoWorkspace() {
   );
   const showQuickFirePopup =
     !isCreatingTheaKit &&
-    (isQuickFireManualOpen || (shouldAutoShowQuickFire && !isQuickFireDismissed));
+    (isQuickFireManualOpen ||
+      (activeTab !== 'image_repasso' &&
+        activeTab !== 'quiz' &&
+        activeTab !== 'smart' &&
+        activeTab !== 'flashcards' &&
+        shouldAutoShowQuickFire &&
+        !isQuickFireDismissed));
 
   // Optional daily browser Notification when permitted by the user
   useEffect(() => {
@@ -727,14 +734,14 @@ function CadernoVivoWorkspace() {
           subject: payload.subject,
           title: payload.title,
           extraInfo: payload.extraInfo,
-          sourcesText,
+          sourcesText: buildBoundedSourcesTextForRoute(sourcesText, 2_000_000),
           summaryStyle: payload.summaryStyle,
           difficulty: payload.difficulty,
           questionCount: payload.questionCount,
         }),
       });
 
-    const data = (await res.json()) as {
+    const data = await safeReadApiJson<{
       summaryMarkdown?: string;
       feynmanSummary?: string;
       keyTakeaways?: string[];
@@ -743,7 +750,7 @@ function CadernoVivoWorkspace() {
       difficulty?: QuizDifficulty;
       questions?: QuizQuestion[];
       error?: string;
-    };
+    }>(res, 'Erro ao gerar resumo e perguntas estilo Thea.');
 
     if (!res.ok || !data.summaryMarkdown || !data.questions || data.questions.length === 0) {
       throw new Error(data.error || 'Erro ao gerar resumo e perguntas estilo Thea.');
@@ -871,7 +878,13 @@ function CadernoVivoWorkspace() {
     }
 
     if (syncUser) {
-      await saveSourceToCloud(syncUser.uid, activeNotebook.id, src);
+      try {
+        await saveSourceToCloud(syncUser.uid, activeNotebook.id, src);
+      } catch (err) {
+        await saveNotebookToCloud(syncUser.uid, activeNotebook);
+        await saveSourceToCloud(syncUser.uid, activeNotebook.id, src);
+        void err;
+      }
     } else {
       updateLocalBundle(activeNotebook.id, (b) => ({
         ...b,
@@ -997,16 +1010,16 @@ function CadernoVivoWorkspace() {
         body: JSON.stringify({
           title: activeNotebook.title,
           subject: activeNotebook.subject,
-          sourcesText: combinedSourcesText,
+          sourcesText: buildBoundedSourcesTextForRoute(combinedSourcesText, 2_000_000),
         }),
       });
-      const data = (await res.json()) as {
+      const data = await safeReadApiJson<{
         summaryMarkdown?: string;
         feynmanSummary?: string;
         keyTakeaways?: string[];
         flashcards?: Array<{ front: string; back: string }>;
         error?: string;
-      };
+      }>(res, 'Erro ao sintetizar resumo.');
       if (!res.ok) {
         throw new Error(data.error || 'Erro ao sintetizar resumo.');
       }
@@ -1078,19 +1091,19 @@ function CadernoVivoWorkspace() {
           action,
           targetTopic,
           customInstruction,
-          currentSummaryMarkdown: activeNotebook.summaryMarkdown,
-          sourcesText: combinedSourcesText,
+          currentSummaryMarkdown: activeNotebook.summaryMarkdown.slice(0, 400_000),
+          sourcesText: buildBoundedSourcesTextForRoute(combinedSourcesText, 400_000),
         }),
       });
 
-      const data = (await res.json()) as {
+      const data = await safeReadApiJson<{
         insufficientInfo?: boolean;
         warningMessage?: string;
         summaryMarkdown?: string;
         feynmanSummary?: string;
         keyTakeaways?: string[];
         error?: string;
-      };
+      }>(res, 'Erro ao ajustar tamanho do resumo.');
 
       if (!res.ok) {
         throw new Error(data.error || 'Erro ao ajustar tamanho do resumo.');
@@ -1138,17 +1151,17 @@ function CadernoVivoWorkspace() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title: activeNotebook.title,
-        sourcesText: combinedSourcesText,
+        sourcesText: buildBoundedSourcesTextForRoute(combinedSourcesText, 120_000),
         difficulty,
         questionCount,
       }),
     });
-    const data = (await res.json()) as {
+    const data = await safeReadApiJson<{
       title?: string;
       difficulty?: QuizDifficulty;
       questions?: QuizSet['questions'];
       error?: string;
-    };
+    }>(res, 'Erro ao criar questionário.');
     if (!res.ok || !data.questions) {
       throw new Error(data.error || 'Erro ao criar questionário.');
     }
@@ -1200,15 +1213,15 @@ function CadernoVivoWorkspace() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title: activeNotebook.title,
-        sourcesText: combinedSourcesText,
+        sourcesText: buildBoundedSourcesTextForRoute(combinedSourcesText, 80_000),
         wrongQuestions,
       }),
     });
-    const data = (await res.json()) as {
+    const data = await safeReadApiJson<{
       questions?: QuizQuestion[];
       unavailable?: boolean;
       error?: string;
-    };
+    }>(res, 'Erro ao reescrever questões erradas.');
     if (res.ok && data.unavailable) {
       return null;
     }
@@ -1355,13 +1368,13 @@ function CadernoVivoWorkspace() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title: activeNotebook.title,
-        sourcesText: combinedSourcesText,
+        sourcesText: buildBoundedSourcesTextForRoute(combinedSourcesText, 120_000),
         focusPrompt,
         format,
         voicePreset,
       }),
     });
-    const data = (await res.json()) as {
+    const data = await safeReadApiJson<{
       title?: string;
       format?: PodcastFormat;
       voicePreset?: PodcastVoicePresetId;
@@ -1370,7 +1383,7 @@ function CadernoVivoWorkspace() {
       audioMimeType?: 'audio/mpeg';
       durationSeconds?: number;
       error?: string;
-    };
+    }>(res, 'Erro ao gerar podcast MP3.');
     if (!res.ok || !data.scriptLines || !data.audioBase64) {
       throw new Error(data.error || 'Erro ao gerar podcast MP3.');
     }
@@ -1623,9 +1636,9 @@ function CadernoVivoWorkspace() {
   }> = [
     { id: 'home', label: 'Início', icon: Home },
     { id: 'materials', label: 'Materiais', icon: FileText, requiresNotebook: true },
-    { id: 'smart', label: 'Estudo Guiado', icon: Compass, requiresNotebook: true },
     { id: 'summary', label: 'Guia de Estudo', icon: BookOpen, requiresNotebook: true },
     { id: 'quiz', label: 'Teste', icon: ListChecks, requiresNotebook: true },
+    { id: 'image_repasso', label: 'Repasso', icon: ScanSearch, requiresNotebook: true },
   ];
 
   const handleSelectWorkspaceTab = (tab: TheaWorkspaceTab) => {
@@ -1653,10 +1666,10 @@ function CadernoVivoWorkspace() {
         }}
       />
 
-      {/* Strictly conforms to 3-Zone Top Bar Contract with colorful bookmark accent strip */}
-      <header className="sticky top-0 z-30 bg-[#fffdf9]/95 backdrop-blur-md border-b border-stone-200/90 shadow-[0_6px_22px_-12px_rgba(28,25,23,0.12)]">
+      {/* 3-Zone Top Bar */}
+      <header className="sticky top-0 z-30 bg-[#fffdf9]/95 backdrop-blur-md border-b border-stone-200/90 shadow-[0_4px_18px_-12px_rgba(28,25,23,0.14)]">
         <div
-          className="h-[3px] w-full bg-gradient-to-r from-orange-500 via-amber-400 via-emerald-500 to-blue-600"
+          className="h-[2.5px] w-full bg-gradient-to-r from-orange-500 via-teal-600 to-blue-600"
           aria-hidden="true"
         />
         <div className="px-4 sm:px-6 h-[61px] flex items-center justify-between gap-2 md:gap-4 lg:gap-8">
@@ -1910,6 +1923,14 @@ function CadernoVivoWorkspace() {
               onSelectKit={(nbId) => {
                 setActiveNotebookId(nbId);
                 setActiveTab('materials');
+              }}
+              onQuickOpenQuiz={(nbId) => {
+                setActiveNotebookId(nbId);
+                setActiveTab('quiz');
+              }}
+              onQuickOpenRepasso={(nbId) => {
+                setActiveNotebookId(nbId);
+                setActiveTab('image_repasso');
               }}
               onShareKit={(nbId) => setSharingNotebookId(nbId)}
             />

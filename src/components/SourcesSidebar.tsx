@@ -58,6 +58,7 @@ export function SourcesSidebar({
   const [pasteContent, setPasteContent] = useState('');
 
   const [isImporting, setIsImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [expandedSourceId, setExpandedSourceId] = useState<string | null>(null);
 
@@ -113,14 +114,18 @@ export function SourcesSidebar({
     }
     setImportError(null);
     setIsImporting(true);
+    setImportProgress(null);
 
     try {
-      const parsed = await readSourceFileToContent(file);
+      const parsed = await readSourceFileToContent(file, {
+        onProgress: (msg) => setImportProgress(msg),
+      });
       await onAddSource(parsed);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Não foi possível ler este arquivo.');
     } finally {
       setIsImporting(false);
+      setImportProgress(null);
     }
   };
 
@@ -251,6 +256,12 @@ export function SourcesSidebar({
           aria-label="Enviar arquivo PDF, PPTX ou texto"
           className="hidden"
         />
+
+        {importProgress && (
+          <p className="text-[11px] text-teal-800 bg-teal-50 border border-teal-200 rounded-lg p-2">
+            {importProgress}
+          </p>
+        )}
 
         {importError && (
           <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">
